@@ -2,62 +2,49 @@ import asyncio
 import logging
 
 from ..app.container import Dependencies
-from ...sql_pipeline.db import DuckDBAdapter, DuckDbSQL
-from ...inat_client import (
+from ....sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from ....inat_client import (
     DuckDbWriter,
     EndpointConfig,
     RateLimiterFetcher,
     make_client,
 )
-from ...inat_client.registery import OBSERVATIONS_FIELDS
+from ....inat_client.registery import OBSERVATIONS_FIELDS
 
 logger = logging.getLogger(__name__)
 
 
 def execute(deps: Dependencies, rate: int, ignore_not_found: bool) -> None:
-    SOURCE_TABLE_NAME = "raw.obs_sample"
-    TARGET_TABLE_NAME = "raw.inat_api"
-    SOURCE_KEY = "uuid"
-    CHUNK_SIZE = 200
-
-    with DuckDBAdapter(deps.RAW_DB_PATH) as con:
-        # 1 Create table to receive api data
-
+    cfg = deps.config.api_observations
+    with DuckDBAdapter(deps.RAW_DB_PATH, extensions=deps.DUCKDB_EXTENSIONS) as con:
         sql_api = DuckDbSQL(con, deps.SQL_API_PATH)
-        sql_api.execute("create_api_raw_table", table_name=TARGET_TABLE_NAME)
+        sql_api.execute("create_api_raw_table", table_name=cfg.target_table)
 
         df = sql_api.fetch_df(
             "fetch_missing_items",
-            source_key=SOURCE_KEY,
-            source_table_name=SOURCE_TABLE_NAME,
-            target_table_name=TARGET_TABLE_NAME,
+            source_key=cfg.source_key,
+            source_table_name=cfg.source_table,
+            target_table_name=cfg.target_table,
         )
-        items = df[SOURCE_KEY].to_list()
+        items = df[cfg.source_key].to_list()
 
         if items:
-            # Set up configs
             config = EndpointConfig(
                 "observations",
                 write_empty_rows=ignore_not_found,
                 fields=OBSERVATIONS_FIELDS,
-                chunk_size=CHUNK_SIZE,
-                per_page=200,
+                chunk_size=cfg.chunk_size,
+                per_page=cfg.per_page,
             )
 
             fetcher = RateLimiterFetcher(rate=rate, ignore_not_found=ignore_not_found)
 
-            with DuckDbWriter(con, TARGET_TABLE_NAME, version=deps.version) as writer:
+            with DuckDbWriter(con, cfg.target_table, version=deps.version) as writer:
                 client = make_client(config, fetcher, writer)
                 asyncio.run(client.execute(items))
         else:
             logger.info("All items already requested")
 
-        # 3 Stage collected data in db
-        sql_stage = DuckDbSQL(con, deps.SQL_STAGE_PATH)
-
-        sql_stage.execute_many(
-            "stage_obs_observations",
-            "stage_obs_identifications",
-            "stage_obs_photos",
-            "stage_obs_users",
-        )
+        if cfg.post_stage_scripts:
+            sql_stage = DuckDbSQL(con, deps.SQL_STAGE_PATH)
+            sql_stage.execute_many(*cfg.post_stage_scripts)

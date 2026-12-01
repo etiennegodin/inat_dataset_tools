@@ -132,12 +132,18 @@ def _run_generic(stage: str, args: Namespace) -> int:
 
 
 def _run_inat_preset(args: Namespace) -> int:
-    from .presets.inat import ApplicationService, Dependencies
+    from .presets.inat import ApplicationService, Dependencies, PipelineConfig, load_inat_config
 
     project_root = args.project_dir.resolve()
     log_path = project_root / "log.log"
     logger = init_logger(log_path, logging.INFO)
     preset_root = Path(__file__).resolve().parent / "presets" / "inat"
+
+    inat_cfg = (
+        load_inat_config(args.config)
+        if getattr(args, "config", None)
+        else PipelineConfig()
+    )
 
     deps = Dependencies(
         logger=logger,
@@ -146,6 +152,7 @@ def _run_inat_preset(args: Namespace) -> int:
         log_path=log_path,
         version=get_git_hash(short=True),
         git_branch=get_git_branch(),
+        config=inat_cfg,
     )
     app = ApplicationService(deps)
 
@@ -192,6 +199,13 @@ def create_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path.cwd(),
         help="Target project directory containing data/ (default: .)",
+    )
+    inat_parser.add_argument(
+        "--config",
+        "-c",
+        type=Path,
+        default=None,
+        help="Optional inat_config.yaml / .json overriding tables, paths, and params",
     )
     inat_sub = inat_parser.add_subparsers(title="inat commands", dest="inat_command")
 

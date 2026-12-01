@@ -1,7 +1,7 @@
 import logging
 
 from ..app.container import Dependencies
-from ...sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from ....sql_pipeline.db import DuckDBAdapter, DuckDbSQL
 from ..queries.params import IngestS3Params
 
 logger = logging.getLogger(__name__)
@@ -10,18 +10,12 @@ logger = logging.getLogger(__name__)
 def execute(
     deps: Dependencies,
 ):
-    with DuckDBAdapter(deps.RAW_DB_PATH) as con:
+    with DuckDBAdapter(deps.RAW_DB_PATH, extensions=deps.DUCKDB_EXTENSIONS) as con:
         # Create schema
         con.execute("CREATE SCHEMA IF NOT EXISTS raw;")
 
         sql = DuckDbSQL(con, deps.SQL_STAGE_PATH)
-
-        sources = {
-            "downloads": "observations.csv.gz",
-            "taxa": "taxa.csv.gz",
-            "observers": "observers.csv.gz",
-            "photos": "photos.csv.gz",
-        }
+        sources = deps.config.s3.sources
 
         for table, file in sources.items():
             s3_path = deps.S3_METADATA_URL + file

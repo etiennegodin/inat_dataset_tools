@@ -117,18 +117,20 @@ When `lineage: true` (default), `LineageTracker` hashes the SQL files in each fo
 
 ---
 
-## 3. `presets.inat` (Original `inatML` Workflows & SQL Suite)
+## 3. `presets.inat` (Configurable `inatML` Workflows & SQL Suite)
 
-The `inatML`-specific ingestion, staging, graph, and feature workflows are preserved under `inat_dataset_tools.presets.inat` and accessible via `inat-tools inat`:
+The `inatML`-specific ingestion, staging, graph, and feature workflows are preserved under `inat_dataset_tools.presets.inat` and are configurable via `--config inat_config.yaml` (overriding DB paths, source/target tables, photo columns, extensions, and feature split dates):
 
 ```bash
-inat-tools inat --project-dir /path/to/inatML ingest local
-inat-tools inat --project-dir /path/to/inatML ingest s3
-inat-tools inat --project-dir /path/to/inatML ingest api -r 30 -i
-inat-tools inat --project-dir /path/to/inatML ingest photos -r 300 -c 50
-inat-tools inat --project-dir /path/to/inatML stage
-inat-tools inat --project-dir /path/to/inatML features
+inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest local
+inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest s3
+inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest api -r 30 -i
+inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest photos -r 300 -c 50
+inat-tools inat --project-dir /path/to/project --config inat_config.yaml stage
+inat-tools inat --project-dir /path/to/project --config inat_config.yaml features
 ```
+
+See [docs/INAT_PRESET_SETUP.md](docs/INAT_PRESET_SETUP.md) for a step-by-step setup guide and full `inat_config.yaml` template for new projects like `inat-phenology-cv`.
 
 ---
 

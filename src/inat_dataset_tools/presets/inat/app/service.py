@@ -5,8 +5,8 @@ Application service - orchestrates dataset ingestion, staging, and feature workf
 import logging
 from typing import Any, Callable, Optional
 
-from ...sql_pipeline.db.adapters.duckdb_adapter import DuckDBAdapter
-from ...sql_pipeline.db.lineage import LineageTracker
+from ....sql_pipeline.db.adapters.duckdb_adapter import DuckDBAdapter
+from ....sql_pipeline.db.lineage import LineageTracker
 from ..queries.params import TrainingSplitParams
 from ..workflows import (
     features_workflow,
@@ -31,11 +31,14 @@ class ApplicationService:
 
     def start_run(self, command: str, args: Any):
         """Initialize a new run with tracking."""
+        self.deps.RAW_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         with DuckDBAdapter(
             self.deps.RAW_DB_PATH,
             schema_path=self.deps.SQL_SCHEMA_RAW_PATH,
+            extensions=self.deps.DUCKDB_EXTENSIONS,
         ) as con:
             self.tracker = LineageTracker(con)
+            self.tracker.ensure_schema()
             config = vars(args) if hasattr(args, "__dict__") else {}
             self.tracker.start_run(
                 command=command,
@@ -126,8 +129,8 @@ class ApplicationService:
 
     def ingest_photos(self, args):
         logger.info("Starting photos ingest workflow")
-        rate = getattr(args, "rate", 300)
-        concurrency = getattr(args, "concurrency", 50)
+        rate = getattr(args, "rate", self.deps.config.photos.rate)
+        concurrency = getattr(args, "concurrency", self.deps.config.photos.concurrency)
         return self.track_task(
             "ingest_photos",
             ingest_photos_workflow.execute,

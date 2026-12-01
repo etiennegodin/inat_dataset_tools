@@ -7,8 +7,8 @@ import duckdb
 from tqdm.asyncio import tqdm
 
 from ..app.container import Dependencies
-from ...sql_pipeline.db import DuckDBAdapter, DuckDbSQL
-from ...inat_client import BinaryFetcher, DuckDbWriter, LocalBinaryWriter
+from ....sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from ....inat_client import BinaryFetcher, DuckDbWriter, LocalBinaryWriter
 from ..queries.params import IngestPhotosParams
 
 logger = logging.getLogger(__name__)
@@ -20,12 +20,13 @@ async def _download_photo(
     writer: LocalBinaryWriter,
     db_writer: DuckDbWriter,
     item_id: str,
-    subfolder: str,
+    subfolder: str | None,
     extension: str,
     size: str,
+    base_url: str = "https://inaturalist-open-data.s3.amazonaws.com/photos",
 ):
     """Orchestrate the download and write of a single photo."""
-    url = f"https://inaturalist-open-data.s3.amazonaws.com/photos/{item_id}/{size}.{extension}"
+    url = f"{base_url}/{item_id}/{size}.{extension}"
     filename = f"{item_id}.{extension}"
 
     # Determine fallbacks
@@ -129,28 +130,28 @@ async def execute_async(
     writer.close()
 
 
-def execute(deps: Dependencies, rate: int, concurrency: int) -> None:
-
-    SOURCE_TABLE_NAME = "tests.cv_photos"
-    """
-    Workflow entry point to download a list of photos.
-
-    Args:
-        items: List of dicts with 'item_id' and 'attribute_id'.
-        parent_folder: Path to save the photos.
-        extension: Image extension (e.g. 'jpg').
-        size: iNat image size (e.g. 'medium', 'large', 'original').
-        rate: Requests per minute limit.
-    """
-    params = IngestPhotosParams(label="controlled_value_id")
-    with DuckDBAdapter(deps.RAW_DB_PATH, schema_path=deps.SQL_SCHEMA_RAW_PATH) as con:
+def execute(deps: Dependencies, rate: int | None = None, concurrency: int | None = None) -> None:
+    """Workflow entry point to download a list of photos driven by deps.config.photos."""
+    pcfg = deps.config.photos
+    effective_rate = rate if rate is not None else pcfg.rate
+    effective_concurrency = concurrency if concurrency is not None else pcfg.concurrency
+    params = IngestPhotosParams(
+        extension=pcfg.extension,
+        size=pcfg.size,
+        item_id=pcfg.item_id,
+        label=pcfg.label,
+    )
+    with DuckDBAdapter(
+        deps.RAW_DB_PATH,
+        schema_path=deps.SQL_SCHEMA_RAW_PATH,
+        extensions=deps.DUCKDB_EXTENSIONS,
+    ) as con:
         sql_api = DuckDbSQL(con, deps.SQL_API_PATH)
 
-        # 1. Filter out items already in raw.ingested_photos
         query = f"""
             SELECT s.*
-            FROM {SOURCE_TABLE_NAME} s
-            LEFT JOIN raw.ingested_photos p
+            FROM {pcfg.source_table} s
+            LEFT JOIN {pcfg.target_table} p
                 ON CAST(s.{params.item_id} AS VARCHAR) = p.raw_id
             WHERE p.raw_id IS NULL
         """
@@ -166,11 +167,11 @@ def execute(deps: Dependencies, rate: int, concurrency: int) -> None:
             execute_async(
                 items,
                 deps.PHOTO_PARENT_FOLDER,
-                rate,
+                effective_rate,
                 params,
                 con._con,
                 deps.version,
-                concurrency,
+                effective_concurrency,
             )
         )
 

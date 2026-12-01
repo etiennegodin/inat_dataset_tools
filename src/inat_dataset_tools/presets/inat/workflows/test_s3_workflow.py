@@ -1,7 +1,7 @@
 import logging
 
 from ..app.container import Dependencies
-from ...sql_pipeline.db import DuckDBAdapter
+from ....sql_pipeline.db import DuckDBAdapter
 
 logger = logging.getLogger(__name__)
 
