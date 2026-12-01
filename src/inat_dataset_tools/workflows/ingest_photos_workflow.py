@@ -1,0 +1,177 @@
+import asyncio
+import logging
+from typing import Dict, List
+
+import aiohttp
+import duckdb
+from tqdm.asyncio import tqdm
+
+from ..app.container import Dependencies
+from ..db import DuckDBAdapter, DuckDbSQL
+from ..inat_client import BinaryFetcher, DuckDbWriter, LocalBinaryWriter
+from ..queries.params import IngestPhotosParams
+
+logger = logging.getLogger(__name__)
+
+
+async def _download_photo(
+    session: aiohttp.ClientSession,
+    fetcher: BinaryFetcher,
+    writer: LocalBinaryWriter,
+    db_writer: DuckDbWriter,
+    item_id: str,
+    subfolder: str,
+    extension: str,
+    size: str,
+):
+    """Orchestrate the download and write of a single photo."""
+    url = f"https://inaturalist-open-data.s3.amazonaws.com/photos/{item_id}/{size}.{extension}"
+    filename = f"{item_id}.{extension}"
+
+    # Determine fallbacks
+    fallbacks = []
+    if extension == "jpg":
+        fallbacks = ["jpeg", "png"]
+    elif extension == "jpeg":
+        fallbacks = ["jpg", "png"]
+
+    try:
+        data = await fetcher.fetch(session, url, fallbacks=fallbacks)
+        if data is None:
+            logger.warning("Photo %s not found after trying all fallbacks", item_id)
+            return
+
+        await writer.write(data, filename, subfolder=subfolder)
+        # Buffering write to DB (optimized for batching)
+        await db_writer.write([{"_source_id": item_id, "size": size}])
+    except Exception as e:
+        logger.error("Failed to download photo %s: %s", item_id, e)
+
+
+async def worker(
+    queue: asyncio.Queue,
+    session: aiohttp.ClientSession,
+    fetcher: BinaryFetcher,
+    writer: LocalBinaryWriter,
+    db_writer: DuckDbWriter,
+    params: IngestPhotosParams,
+    pbar: tqdm,
+):
+    """Worker task to process items from the queue."""
+    while True:
+        item = await queue.get()
+        if item is None:
+            queue.task_done()
+            break
+
+        try:
+            await _download_photo(
+                session,
+                fetcher,
+                writer,
+                db_writer,
+                str(item[params.item_id]),
+                str(item[params.label]),
+                params.extension,
+                params.size,
+            )
+        finally:
+            queue.task_done()
+            pbar.update(1)
+
+
+async def execute_async(
+    items: List[Dict],
+    parent_folder: str,
+    rate: int,
+    params: IngestPhotosParams,
+    db_con: duckdb.DuckDBPyConnection,
+    version: str,
+    concurrency: int,
+):
+    """Async execution of the photo download batch using a worker pool."""
+    fetcher = BinaryFetcher(rate=rate)
+    writer = LocalBinaryWriter(parent_folder)
+    queue = asyncio.Queue()
+
+    for item in items:
+        queue.put_nowait(item)
+
+    # Initialize DB writer once for the session
+    async with aiohttp.ClientSession() as session:
+        with DuckDbWriter(
+            db_con, "raw.ingested_photos", version=version, batch_size=100
+        ) as db_writer:
+            with tqdm(total=len(items), desc="Downloading photos") as pbar:
+                workers = [
+                    asyncio.create_task(
+                        worker(
+                            queue,
+                            session,
+                            fetcher,
+                            writer,
+                            db_writer,
+                            params,
+                            pbar,
+                        )
+                    )
+                    for _ in range(concurrency)
+                ]
+
+                # Wait for all items to be processed
+                await queue.join()
+
+                # Stop workers
+                for _ in range(concurrency):
+                    queue.put_nowait(None)
+                await asyncio.gather(*workers)
+
+    writer.close()
+
+
+def execute(deps: Dependencies, rate: int, concurrency: int) -> None:
+
+    SOURCE_TABLE_NAME = "tests.cv_photos"
+    """
+    Workflow entry point to download a list of photos.
+
+    Args:
+        items: List of dicts with 'item_id' and 'attribute_id'.
+        parent_folder: Path to save the photos.
+        extension: Image extension (e.g. 'jpg').
+        size: iNat image size (e.g. 'medium', 'large', 'original').
+        rate: Requests per minute limit.
+    """
+    params = IngestPhotosParams(label="controlled_value_id")
+    with DuckDBAdapter(deps.RAW_DB_PATH, schema_path=deps.SQL_SCHEMA_RAW_PATH) as con:
+        sql_api = DuckDbSQL(con, deps.SQL_API_PATH)
+
+        # 1. Filter out items already in raw.ingested_photos
+        query = f"""
+            SELECT s.*
+            FROM {SOURCE_TABLE_NAME} s
+            LEFT JOIN raw.ingested_photos p
+                ON CAST(s.{params.item_id} AS VARCHAR) = p.raw_id
+            WHERE p.raw_id IS NULL
+        """
+        df = sql_api.fetch_df_query(query)
+        items = df.to_dict(orient="records")
+
+        if not items:
+            logger.info("No new photos to download.")
+            return
+
+        logger.info("Starting photo download for %d items", len(items))
+        asyncio.run(
+            execute_async(
+                items,
+                deps.PHOTO_PARENT_FOLDER,
+                rate,
+                params,
+                con._con,
+                deps.version,
+                concurrency,
+            )
+        )
+
+    logger.info("Photo download complete.")

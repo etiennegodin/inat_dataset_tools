@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+inat_dataset_tools = ["queries/**/*.sql"]
+
+[project]
+name = "inat_dataset_tools"
+version = "0.1.0"
+description = "Shared iNaturalist dataset ingestion, staging, SQL, and feature tools"
+authors = [{ name = "Etienne Godin", email = "etiennegodin@duck.com" }]
+requires-python = ">=3.10"
+
+dependencies = [
+    "aiofiles",
+    "aiohttp",
+    "aiolimiter",
+    "duckdb>=1.4",
+    "pandas",
+    "psutil",
+    "requests",
+    "semver",
+    "sqlparams",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "sqlfluff",
+]
+
+[project.scripts]
+inat-tools = "inat_dataset_tools.cli:main"
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+fixable = ["ALL"]
+unfixable = []
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.pytest.ini_options]
+addopts = "-s"
+
+[tool.sqlfluff.core]
+dialect = "duckdb"
+templater = "placeholder"
+rules = "layout"
+exclude_rules = "AM04, AL05, LT05"
