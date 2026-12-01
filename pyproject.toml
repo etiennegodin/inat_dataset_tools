@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-inat_dataset_tools = ["presets/inat/queries/**/*.sql"]
+inat_dataset_tools = ["presets/inatml/queries/**/*.sql"]
 
 [project]
 name = "inat_dataset_tools"

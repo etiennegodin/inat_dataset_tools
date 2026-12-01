@@ -3,7 +3,7 @@ Reports on split strategy
 """
 
 from ..sql_pipeline.db.sql import SQLEngine
-from ..presets.inat.queries.params import TrainingSplitParams
+from ..presets.inatml.queries.params import TrainingSplitParams
 
 
 def splits_report(sql: SQLEngine, params: TrainingSplitParams):

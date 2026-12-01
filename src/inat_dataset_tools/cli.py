@@ -15,12 +15,14 @@ from .sql_pipeline import (
 )
 from .utils import get_git_branch, get_git_hash, init_logger
 
+PRESET_CHOICES = ("inatml",)
+
 
 def _parse_source_arg(raw: str) -> SourceSpec:
     """Parse --source name=path[:table] into a SourceSpec."""
     if "=" not in raw:
         raise argparse.ArgumentTypeError(
-            f"Invalid --source '{raw}'. Expected format: name=path or name=db.duckdb:schema.table"
+            f"Invalid --source '{raw}'. Expected: name=path or name=db.duckdb:schema.table"
         )
     name, spec = raw.split("=", 1)
     if ".duckdb:" in spec or ".ddb:" in spec:
@@ -33,16 +35,33 @@ def _parse_export_arg(raw: str) -> ExportSpec:
     """Parse --export table_or_query=path into an ExportSpec."""
     if "=" not in raw:
         raise argparse.ArgumentTypeError(
-            f"Invalid --export '{raw}'. Expected format: source_table=output_path"
+            f"Invalid --export '{raw}'. Expected: source_table=output_path"
         )
     source, out_path = raw.split("=", 1)
     fmt = "csv" if out_path.lower().endswith(".csv") else "parquet"
     return ExportSpec(source=source, path=Path(out_path), format=fmt)
 
 
-def _build_pipeline_config(args: Namespace) -> SQLPipelineConfig:
-    if getattr(args, "config", None):
-        cfg = load_pipeline_config(args.config)
+def _build_sql_config(args: Namespace) -> SQLPipelineConfig:
+    preset = getattr(args, "preset", None)
+    config_file = getattr(args, "config", None)
+    has_dirs = any(
+        getattr(args, k, None)
+        for k in ("raw_dir", "stage_dir", "features_dir")
+    )
+
+    if not config_file and not preset and not has_dirs:
+        raise ValueError(
+            "Provide --config pipeline.yaml, --preset inatml, or at least one of "
+            "--raw-dir / --stage-dir / --features-dir."
+        )
+
+    if config_file:
+        cfg = load_pipeline_config(config_file)
+    elif preset == "inatml":
+        from .presets.inatml import get_inatml_sql_config
+
+        cfg = get_inatml_sql_config(project_root=Path.cwd())
     else:
         cfg = SQLPipelineConfig(db_path=Path("data/dataset.duckdb"))
 
@@ -72,8 +91,14 @@ def _build_pipeline_config(args: Namespace) -> SQLPipelineConfig:
     return cfg
 
 
-def _add_sql_pipeline_args(parser: argparse.ArgumentParser) -> None:
+def _add_sql_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", "-c", type=Path, help="Path to pipeline.yaml / .json")
+    parser.add_argument(
+        "--preset",
+        choices=PRESET_CHOICES,
+        default=None,
+        help="Optional built-in preset defaults (e.g. inatml)",
+    )
     parser.add_argument("--db", type=Path, help="Primary DuckDB database path")
     parser.add_argument(
         "--features-db", type=Path, help="Optional separate features DuckDB path"
@@ -116,8 +141,8 @@ def _add_sql_pipeline_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _run_generic(stage: str, args: Namespace) -> int:
-    cfg = _build_pipeline_config(args)
+def _run_sql_command(stage: str, args: Namespace) -> int:
+    cfg = _build_sql_config(args)
     runner = SQLPipelineRunner(cfg)
     force = getattr(args, "force", False)
     if stage == "raw":
@@ -131,36 +156,41 @@ def _run_generic(stage: str, args: Namespace) -> int:
     return 0
 
 
-def _run_inat_preset(args: Namespace) -> int:
-    from .presets.inat import ApplicationService, Dependencies, PipelineConfig, load_inat_config
+def _run_ingest_command(args: Namespace) -> int:
+    from .ingest import ApplicationService, Dependencies, PipelineConfig, load_inat_config
+    from .presets.inatml import QUERIES_DIR, get_inatml_ingest_config
 
     project_root = args.project_dir.resolve()
     log_path = project_root / "log.log"
     logger = init_logger(log_path, logging.INFO)
-    preset_root = Path(__file__).resolve().parent / "presets" / "inat"
 
-    inat_cfg = (
-        load_inat_config(args.config)
-        if getattr(args, "config", None)
-        else PipelineConfig()
-    )
+    if getattr(args, "config", None):
+        cfg = load_inat_config(args.config)
+    elif getattr(args, "preset", None) == "inatml":
+        cfg = get_inatml_ingest_config()
+    else:
+        cfg = PipelineConfig()
 
+    if getattr(args, "db", None):
+        cfg.paths.db_path = str(args.db)
+
+    # Default query_dir falls back to presets/inatml when package_root/queries is used
     deps = Dependencies(
         logger=logger,
         project_root=project_root,
-        package_root=preset_root,
+        package_root=QUERIES_DIR.parent,
         log_path=log_path,
         version=get_git_hash(short=True),
         git_branch=get_git_branch(),
-        config=inat_cfg,
+        config=cfg,
     )
     app = ApplicationService(deps)
 
-    command_name = f"inat:{args.inat_command}"
-    run_id = app.start_run(command_name, args)
+    mod = getattr(args, "ingest_module", None) or "all"
+    run_id = app.start_run(f"ingest:{mod}", args)
     logger.info("Run ID: %s", run_id)
     try:
-        args.inat_func(args, app)
+        args.ingest_func(args, app)
         app.end_run(status="COMPLETED")
         return 0
     except InatDatasetToolsError as e:
@@ -175,84 +205,90 @@ def _run_inat_preset(args: Namespace) -> int:
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="inat-tools",
-        description="Project-agnostic DuckDB/SQL dataset pipeline & iNaturalist preset tools",
+        description="DuckDB/SQL dataset pipeline and iNaturalist ingestion tools",
     )
     subparsers = parser.add_subparsers(title="commands", dest="command")
 
+    # 1. SQL pipeline domain: inat-tools sql <run|raw|stage|features>
+    sql_parser = subparsers.add_parser(
+        "sql",
+        help="Run project-agnostic DuckDB/SQL folders, sources, and exports",
+    )
+    sql_sub = sql_parser.add_subparsers(title="sql commands", dest="sql_command")
     for name, help_text in [
         ("run", "Run full SQL pipeline [raw -> stage -> features]"),
         ("raw", "Run raw import SQL folder"),
         ("stage", "Run staging SQL folder"),
         ("features", "Run features SQL folder and exports"),
     ]:
-        p = subparsers.add_parser(name, help=help_text)
-        _add_sql_pipeline_args(p)
-        p.set_defaults(func=lambda a, s=name: _run_generic(s, a))
+        p = sql_sub.add_parser(name, help=help_text)
+        _add_sql_args(p)
+        p.set_defaults(func=lambda a, s=name: _run_sql_command(s, a))
 
-    # iNaturalist preset subcommand
-    inat_parser = subparsers.add_parser(
-        "inat",
-        help="Run iNaturalist-specific preset workflows (from inatML)",
+    sql_parser.set_defaults(func=lambda a: (sql_parser.print_help() or 0))
+
+    # 2. Ingest domain: inat-tools ingest [local|s3|s3_test|api|photos]
+    ingest_parser = subparsers.add_parser(
+        "ingest",
+        help="Ingest iNaturalist data [local, s3, s3_test, api, photos]",
     )
-    inat_parser.add_argument(
+    ingest_parser.add_argument(
         "--project-dir",
         type=Path,
         default=Path.cwd(),
         help="Target project directory containing data/ (default: .)",
     )
-    inat_parser.add_argument(
-        "--config",
-        "-c",
-        type=Path,
-        default=None,
-        help="Optional inat_config.yaml / .json overriding tables, paths, and params",
+    ingest_parser.add_argument(
+        "--config", "-c", type=Path, default=None, help="Optional ingest config YAML/JSON"
     )
-    inat_sub = inat_parser.add_subparsers(title="inat commands", dest="inat_command")
+    ingest_parser.add_argument(
+        "--preset",
+        choices=PRESET_CHOICES,
+        default=None,
+        help="Optional built-in preset defaults (e.g. inatml)",
+    )
+    ingest_parser.add_argument("--db", type=Path, default=None, help="Override DuckDB path")
+    ingest_parser.add_argument("--force", "-f", action="store_true", help="Force re-run")
+    ingest_parser.add_argument("--rate", "-r", default=30, type=int, help="API requests/min")
+    ingest_parser.add_argument(
+        "--ignore_not_found", "-i", action="store_true", help="Ignore 404/500"
+    )
+    ingest_parser.set_defaults(
+        ingest_func=lambda a, app: app.ingest(a),
+        func=_run_ingest_command,
+    )
 
-    def _add_common_inat(p: argparse.ArgumentParser):
-        p.add_argument("--force", "-f", action="store_true", help="Force re-run")
+    ingest_sub = ingest_parser.add_subparsers(title="ingest modules", dest="ingest_module")
 
-    def _add_api_args(p: argparse.ArgumentParser):
-        p.add_argument("--rate", "-r", default=30, type=int, help="Requests per min")
-        p.add_argument(
-            "--ignore_not_found", "-i", action="store_true", help="Ignore 404/500"
+    for mod, help_text in [
+        ("local", "Ingest local CSVs into DuckDB"),
+        ("s3", "Stream metadata from iNaturalist S3"),
+        ("s3_test", "Test S3 connectivity and schemas"),
+    ]:
+        sp = ingest_sub.add_parser(mod, help=help_text)
+        sp.add_argument("--force", "-f", action="store_true", help="Force re-run")
+        fn_name = "test_s3" if mod == "s3_test" else f"ingest_{mod}"
+        sp.set_defaults(
+            ingest_func=lambda a, app, m=fn_name: getattr(app, m)(a),
+            func=_run_ingest_command,
         )
 
-    ingest_p = inat_sub.add_parser("ingest", help="Ingest iNat data [local, s3, api, photos]")
-    _add_common_inat(ingest_p)
-    _add_api_args(ingest_p)
-    ingest_p.set_defaults(inat_func=lambda a, app: app.ingest(a))
-    ingest_sub = ingest_p.add_subparsers(title="ingest module", dest="ingest_module")
-
-    for mod, h in [("local", "Local CSVs"), ("s3", "S3 metadata"), ("s3_test", "Test S3")]:
-        sp = ingest_sub.add_parser(mod, help=h)
-        _add_common_inat(sp)
-        fn_name = "test_s3" if mod == "s3_test" else f"ingest_{mod}"
-        sp.set_defaults(inat_func=lambda a, app, m=fn_name: getattr(app, m)(a))
-
-    api_p = ingest_sub.add_parser("api", help="iNaturalist API enrichment")
-    _add_common_inat(api_p)
-    _add_api_args(api_p)
-    api_p.set_defaults(inat_func=lambda a, app: app.ingest_api(a))
+    api_p = ingest_sub.add_parser("api", help="Enrich missing items from iNaturalist API")
+    api_p.add_argument("--force", "-f", action="store_true", help="Force re-run")
+    api_p.add_argument("--rate", "-r", default=30, type=int, help="Requests/min")
+    api_p.add_argument("--ignore_not_found", "-i", action="store_true", help="Ignore 404/500")
+    api_p.set_defaults(
+        ingest_func=lambda a, app: app.ingest_api(a),
+        func=_run_ingest_command,
+    )
 
     photos_p = ingest_sub.add_parser("photos", help="Download photos from S3")
-    _add_common_inat(photos_p)
-    photos_p.add_argument("--rate", "-r", default=300, type=int, help="Requests per min")
-    photos_p.add_argument("--concurrency", "-c", default=50, type=int, help="Workers")
-    photos_p.set_defaults(inat_func=lambda a, app: app.ingest_photos(a))
-
-    inat_stage = inat_sub.add_parser("stage", help="Run iNat staging + graph SQL")
-    _add_common_inat(inat_stage)
-    inat_stage.set_defaults(inat_func=lambda a, app: app.stage(a))
-
-    inat_feat = inat_sub.add_parser("features", help="Run iNat features + splits")
-    _add_common_inat(inat_feat)
-    inat_feat.set_defaults(inat_func=lambda a, app: app.features(a))
-
-    inat_parser.set_defaults(
-        func=lambda a: _run_inat_preset(a)
-        if hasattr(a, "inat_func")
-        else (inat_parser.print_help() or 0)
+    photos_p.add_argument("--force", "-f", action="store_true", help="Force re-run")
+    photos_p.add_argument("--rate", "-r", default=None, type=int, help="Requests/min")
+    photos_p.add_argument("--concurrency", "-n", default=None, type=int, help="Workers")
+    photos_p.set_defaults(
+        ingest_func=lambda a, app: app.ingest_photos(a),
+        func=_run_ingest_command,
     )
 
     return parser

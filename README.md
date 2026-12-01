@@ -19,7 +19,7 @@ pip install -e "/home/etienne/projects/inat_dataset_tools[sql]"
 pip install -e "/home/etienne/projects/inat_dataset_tools[all]"
 ```
 
-### As a Git Submodule (same pattern as `external/dinov3` in `inat-phenology-cv`)
+### As a Git Submodule
 ```bash
 git submodule add <repo-url-or-local-path> external/inat_dataset_tools
 pip install -e "external/inat_dataset_tools[client]"
@@ -93,16 +93,16 @@ exports:
 
 > **Note:** Avoid naming a DuckDB file the same as a schema you create inside it (e.g. `raw.duckdb` + `CREATE SCHEMA raw`), as DuckDB treats the filename stem as the catalog name. Use names like `dataset.duckdb` or `inat_raw.duckdb`.
 
-### CLI Usage (`inat-tools`)
+### CLI Usage (`inat-tools sql`)
 
 ```bash
 # Run with pipeline.yaml
-inat-tools run --config pipeline.yaml
-inat-tools stage --config pipeline.yaml --force
-inat-tools features --config pipeline.yaml
+inat-tools sql run --config pipeline.yaml
+inat-tools sql stage --config pipeline.yaml --force
+inat-tools sql features --config pipeline.yaml
 
 # Or pass paths & sources directly via CLI flags
-inat-tools run \
+inat-tools sql run \
   --db data/dataset.duckdb \
   --source obs=data/obs.csv \
   --source taxa=data/taxa.duckdb:ref.taxa \
@@ -117,20 +117,25 @@ When `lineage: true` (default), `LineageTracker` hashes the SQL files in each fo
 
 ---
 
-## 3. `presets.inat` (Configurable `inatML` Workflows & SQL Suite)
+## 3. `ingest` & `presets.inatml`
 
-The `inatML`-specific ingestion, staging, graph, and feature workflows are preserved under `inat_dataset_tools.presets.inat` and are configurable via `--config inat_config.yaml` (overriding DB paths, source/target tables, photo columns, extensions, and feature split dates):
+`inat-tools ingest` provides first-class iNaturalist ingestion (`local`, `s3`, `s3_test`, `api`, `photos`) driven by generic defaults, a custom `--config ingest_config.yaml`, or `--preset inatml` (which supplies the original `inatML` config values and SQL bundle):
 
 ```bash
-inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest local
-inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest s3
-inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest api -r 30 -i
-inat-tools inat --project-dir /path/to/project --config inat_config.yaml ingest photos -r 300 -c 50
-inat-tools inat --project-dir /path/to/project --config inat_config.yaml stage
-inat-tools inat --project-dir /path/to/project --config inat_config.yaml features
+# Generic or config-driven ingestion
+inat-tools ingest --project-dir /path/to/project --config ingest_config.yaml photos -r 300 -n 50
+inat-tools ingest --project-dir /path/to/project --config ingest_config.yaml api -r 30 -i
+
+# Replicate the original inatML pipeline using --preset inatml
+inat-tools ingest --project-dir /path/to/project --preset inatml local
+inat-tools ingest --project-dir /path/to/project --preset inatml s3
+inat-tools ingest --project-dir /path/to/project --preset inatml api -r 30 -i
+inat-tools ingest --project-dir /path/to/project --preset inatml photos -r 300 -n 50
+inat-tools sql stage --preset inatml
+inat-tools sql features --preset inatml
 ```
 
-See [docs/INAT_PRESET_SETUP.md](docs/INAT_PRESET_SETUP.md) for a step-by-step setup guide and full `inat_config.yaml` template for new projects like `inat-phenology-cv`.
+See [docs/INAT_PRESET_SETUP.md](docs/INAT_PRESET_SETUP.md) for a step-by-step setup guide and full `ingest_config.yaml` template for new projects like `inat-phenology-cv`.
 
 ---
 

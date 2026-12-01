@@ -6,10 +6,10 @@ import aiohttp
 import duckdb
 from tqdm.asyncio import tqdm
 
-from ..app.container import Dependencies
-from ....sql_pipeline.db import DuckDBAdapter, DuckDbSQL
-from ....inat_client import BinaryFetcher, DuckDbWriter, LocalBinaryWriter
-from ..queries.params import IngestPhotosParams
+from .container import Dependencies
+from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from ..inat_client import BinaryFetcher, DuckDbWriter, LocalBinaryWriter
+from ..presets.inatml.queries.params import IngestPhotosParams
 
 logger = logging.getLogger(__name__)
 

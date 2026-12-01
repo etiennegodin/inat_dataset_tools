@@ -5,16 +5,13 @@ Application service - orchestrates dataset ingestion, staging, and feature workf
 import logging
 from typing import Any, Callable, Optional
 
-from ....sql_pipeline.db.adapters.duckdb_adapter import DuckDBAdapter
-from ....sql_pipeline.db.lineage import LineageTracker
-from ..queries.params import TrainingSplitParams
-from ..workflows import (
-    features_workflow,
+from ..sql_pipeline.db.adapters.duckdb_adapter import DuckDBAdapter
+from ..sql_pipeline.db.lineage import LineageTracker
+from . import (
     ingest_api_workflow,
     ingest_local_workflow,
     ingest_photos_workflow,
     ingest_s3_workflow,
-    stage_workflow,
     test_s3_workflow,
 )
 from .container import Dependencies
@@ -146,28 +143,3 @@ class ApplicationService:
         self.ingest_s3(args)
         self.ingest_api(args)
         self.ingest_photos(args)
-
-    def stage(self, args):
-        logger.info("Starting stage workflow")
-        return self.track_task(
-            "stage",
-            stage_workflow.execute,
-            getattr(args, "force", False),
-            self.deps,
-        )
-
-    def features(self, args=None):
-        logger.info("Starting features workflow")
-        force = getattr(args, "force", False) if args else False
-
-        def _run_all_features():
-            for name, params_dict in self.deps.config.features.sets.items():
-                logger.info("Building feature set: %s", name)
-                params = TrainingSplitParams(**params_dict)
-                features_workflow.execute(self.deps, params, feature_set_name=name)
-
-        return self.track_task(
-            "features",
-            _run_all_features,
-            force,
-        )

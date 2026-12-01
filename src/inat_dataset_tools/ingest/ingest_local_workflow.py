@@ -1,8 +1,8 @@
 import logging
 
-from ..app.container import Dependencies
-from ....sql_pipeline.db import DuckDBAdapter, DuckDbSQL
-from ..queries.params import IngestCSVParams
+from .container import Dependencies
+from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from ..presets.inatml.queries.params import IngestCSVParams
 
 logger = logging.getLogger(__name__)
 

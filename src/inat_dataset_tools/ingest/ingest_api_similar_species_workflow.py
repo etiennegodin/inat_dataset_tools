@@ -1,9 +1,9 @@
 import asyncio
 import logging
 
-from ..app.container import Dependencies
-from ....sql_pipeline.db import DuckDBAdapter, DuckDbSQL
-from ....inat_client import (
+from .container import Dependencies
+from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from ..inat_client import (
     DuckDbWriter,
     EndpointConfig,
     RateLimiterFetcher,
@@ -15,15 +15,13 @@ logger = logging.getLogger(__name__)
 
 def execute(deps: Dependencies, rate: int, ignore_not_found: bool) -> None:
     SOURCE_TABLE_NAME = "staged.species_list"
-    TARGET_TABLE_NAME = "raw.obs_histogram_na_created"
+    TARGET_TABLE_NAME = "raw.api_similar_species"
     SOURCE_KEY = "taxon_id"
 
     with DuckDBAdapter(deps.RAW_DB_PATH) as con:
         # Extract species list to feed in taxa api module
         sql_api = DuckDbSQL(con, deps.SQL_API_PATH)
-        logger.info(
-            "Listing species from observations to request observations histogram data"
-        )
+        logger.info("Listing species from observations to request taxa confusion data")
         sql_api.execute("extract_species_list")
 
         # 1 Create table to receive api data
@@ -38,25 +36,18 @@ def execute(deps: Dependencies, rate: int, ignore_not_found: bool) -> None:
         )
         items = df[SOURCE_KEY].to_list()
 
-        # Set years
-        years = [y for y in range(2010, 2026)]
+        params = {"place_id": 6712}
 
-        # Custom params
-        params = {
-            "place_id": 97394,  # North america
-            "interval": "week_of_year",
-            "date_field": "created",
-            "years": years,
-        }
+        fields = {"rank_level": True, "count": True}
 
         if items:
             # Set up configs
             config = EndpointConfig(
-                "observations/histogram",
+                "identifications/similar_species",
                 id_param="taxon_id",
-                params=params,
                 write_empty_rows=ignore_not_found,
-                per_page=53,
+                params=params,
+                fields=fields,
             )
             fetcher = RateLimiterFetcher(rate=rate, ignore_not_found=ignore_not_found)
 
@@ -65,7 +56,3 @@ def execute(deps: Dependencies, rate: int, ignore_not_found: bool) -> None:
                 asyncio.run(client.execute(items))
         else:
             logger.info("All items already requested")
-
-        # 3 Stage collected data in db
-        sql_stage = DuckDbSQL(con, deps.SQL_STAGE_PATH)
-        sql_stage.execute("stage_histogram_created")

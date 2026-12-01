@@ -11,15 +11,15 @@ import yaml
 
 @dataclass
 class PathsConfig:
-    """Configurable paths and DuckDB extensions for the iNat preset."""
+    """Configurable paths and DuckDB extensions for ingestion."""
 
-    db_path: str = "data/inat_raw.duckdb"
+    db_path: str = "data/dataset.duckdb"
     raw_data_dir: str = "data/raw"
     processed_data_dir: str = "data/processed"
     photos_dir: str = "data/photos"
     features_dir: str = "data/features"
     query_dir: str | None = None
-    extensions: list[str] = field(default_factory=lambda: ["spatial", "httpfs", "duckpgq"])
+    extensions: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -91,9 +91,16 @@ features:
 
 Run any step from your project root:
 ```bash
-inat-tools inat --project-dir . --config configs/inat_config.yaml ingest photos
-inat-tools inat --project-dir . --config configs/inat_config.yaml ingest api
-inat-tools inat --project-dir . --config configs/inat_config.yaml stage
+inat-tools ingest --project-dir . --config configs/inat_config.yaml photos
+inat-tools ingest --project-dir . --config configs/inat_config.yaml api
+inat-tools sql stage --preset inatml
+```
+
+Or use `--preset inatml` directly to replicate the `inatML` defaults without a config file:
+```bash
+inat-tools ingest --project-dir . --preset inatml local
+inat-tools sql stage --preset inatml
+inat-tools sql features --preset inatml
 ```
 
 ### Option 2: Generic `sql_pipeline` (`pipeline.yaml`)
@@ -120,7 +127,7 @@ exports:
 
 Run with:
 ```bash
-inat-tools run --config pipeline.yaml
+inat-tools sql run --config pipeline.yaml
 ```
 
 ---

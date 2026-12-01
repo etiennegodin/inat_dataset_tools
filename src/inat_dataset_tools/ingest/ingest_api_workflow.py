@@ -1,6 +1,6 @@
 import logging
 
-from ..app.container import Dependencies
+from .container import Dependencies
 from . import (
     ingest_api_created_at_histogram,
     ingest_api_observations_workflow,
