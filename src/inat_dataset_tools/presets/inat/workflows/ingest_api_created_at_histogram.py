@@ -2,8 +2,8 @@ import asyncio
 import logging
 
 from ..app.container import Dependencies
-from ..db import DuckDBAdapter, DuckDbSQL
-from ..inat_client import (
+from ...sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from ...inat_client import (
     DuckDbWriter,
     EndpointConfig,
     RateLimiterFetcher,

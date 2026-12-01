@@ -9,7 +9,7 @@ from typing import Any
 import pandas as pd
 import sqlparams
 
-from ..exceptions import DBError
+from ...exceptions import DBError
 from .adapters import DuckDBAdapter
 from .protocols import DBConnection
 

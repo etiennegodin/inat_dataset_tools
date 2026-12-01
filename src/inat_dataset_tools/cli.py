@@ -4,151 +4,242 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
-from .app import ApplicationService, Dependencies
 from .exceptions import InatDatasetToolsError
+from .sql_pipeline import (
+    ExportSpec,
+    FolderStageConfig,
+    SourceSpec,
+    SQLPipelineConfig,
+    SQLPipelineRunner,
+    load_pipeline_config,
+)
 from .utils import get_git_branch, get_git_hash, init_logger
 
 
-def _run_step(fn, args: Namespace, app: ApplicationService) -> int:
-    try:
-        fn(args, app)
-        return 0
-    except InatDatasetToolsError as e:
-        print(f"✗ {e}", file=sys.stderr)
-        return 1
+def _parse_source_arg(raw: str) -> SourceSpec:
+    """Parse --source name=path[:table] into a SourceSpec."""
+    if "=" not in raw:
+        raise argparse.ArgumentTypeError(
+            f"Invalid --source '{raw}'. Expected format: name=path or name=db.duckdb:schema.table"
+        )
+    name, spec = raw.split("=", 1)
+    if ".duckdb:" in spec or ".ddb:" in spec:
+        db_part, table_part = spec.rsplit(":", 1)
+        return SourceSpec(name=name, path=db_part, kind="duckdb", table=table_part)
+    return SourceSpec(name=name, path=spec)
 
 
-def ingest_local_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.ingest_local(a), args, app)
+def _parse_export_arg(raw: str) -> ExportSpec:
+    """Parse --export table_or_query=path into an ExportSpec."""
+    if "=" not in raw:
+        raise argparse.ArgumentTypeError(
+            f"Invalid --export '{raw}'. Expected format: source_table=output_path"
+        )
+    source, out_path = raw.split("=", 1)
+    fmt = "csv" if out_path.lower().endswith(".csv") else "parquet"
+    return ExportSpec(source=source, path=Path(out_path), format=fmt)
 
 
-def ingest_s3_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.ingest_s3(a), args, app)
+def _build_pipeline_config(args: Namespace) -> SQLPipelineConfig:
+    if getattr(args, "config", None):
+        cfg = load_pipeline_config(args.config)
+    else:
+        cfg = SQLPipelineConfig(db_path=Path("data/dataset.duckdb"))
+
+    if getattr(args, "db", None):
+        cfg.db_path = Path(args.db)
+    if getattr(args, "features_db", None):
+        cfg.features_db_path = Path(args.features_db)
+    if getattr(args, "schema_dir", None):
+        cfg.schema_dir = Path(args.schema_dir)
+    if getattr(args, "macros_dir", None):
+        cfg.macros_dir = Path(args.macros_dir)
+    if getattr(args, "raw_dir", None):
+        cfg.raw = FolderStageConfig(dir=Path(args.raw_dir))
+    if getattr(args, "stage_dir", None):
+        cfg.stage = FolderStageConfig(dir=Path(args.stage_dir))
+    if getattr(args, "features_dir", None):
+        cfg.features = FolderStageConfig(dir=Path(args.features_dir))
+    if getattr(args, "source", None):
+        cfg.sources.extend(_parse_source_arg(s) for s in args.source)
+    if getattr(args, "export", None):
+        cfg.exports.extend(_parse_export_arg(e) for e in args.export)
+    if getattr(args, "ext", None):
+        cfg.extensions = list(dict.fromkeys([*cfg.extensions, *args.ext]))
+    if getattr(args, "no_lineage", False):
+        cfg.lineage = False
+
+    return cfg
 
 
-def ingest_photos_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.ingest_photos(a), args, app)
-
-
-def ingest_s3_test_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.test_s3(a), args, app)
-
-
-def ingest_api_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.ingest_api(a), args, app)
-
-
-def ingest_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.ingest(a), args, app)
-
-
-def stage_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.stage(a), args, app)
-
-
-def features_cmd(args: Namespace, app: ApplicationService) -> int:
-    return _run_step(lambda a, s: s.features(a), args, app)
-
-
-def add_common_args(parser: argparse.ArgumentParser) -> None:
+def _add_sql_pipeline_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--config", "-c", type=Path, help="Path to pipeline.yaml / .json")
+    parser.add_argument("--db", type=Path, help="Primary DuckDB database path")
+    parser.add_argument(
+        "--features-db", type=Path, help="Optional separate features DuckDB path"
+    )
+    parser.add_argument("--schema-dir", type=Path, help="Folder of schema .sql files")
+    parser.add_argument("--macros-dir", type=Path, help="Folder of macro .sql files")
+    parser.add_argument("--raw-dir", type=Path, help="Folder of raw import .sql files")
+    parser.add_argument("--stage-dir", type=Path, help="Folder of staging .sql files")
+    parser.add_argument(
+        "--features-dir", type=Path, help="Folder of feature .sql files"
+    )
+    parser.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        help="Input source: name=path.csv or name=db.duckdb:schema.table (repeatable)",
+    )
+    parser.add_argument(
+        "--export",
+        action="append",
+        default=[],
+        help="Export target: schema.table=out.parquet (repeatable)",
+    )
+    parser.add_argument(
+        "--ext",
+        action="append",
+        default=[],
+        help="DuckDB extension to load, e.g. httpfs, spatial (repeatable)",
+    )
+    parser.add_argument(
+        "--no-lineage",
+        action="store_true",
+        help="Disable meta.runs / meta.lineage tracking",
+    )
     parser.add_argument(
         "--force",
         "-f",
         action="store_true",
-        help="Force execution even if task was already completed",
+        help="Force execution even if inputs_hash already completed",
     )
 
 
-def add_ingest_api_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--rate", "-r", default=30, type=int, help="Requests per min")
-    parser.add_argument(
-        "--ignore_not_found",
-        "-i",
-        action="store_true",
-        help="Ignore not found requests",
+def _run_generic(stage: str, args: Namespace) -> int:
+    cfg = _build_pipeline_config(args)
+    runner = SQLPipelineRunner(cfg)
+    force = getattr(args, "force", False)
+    if stage == "raw":
+        runner.run_raw(force=force)
+    elif stage == "stage":
+        runner.run_stage(force=force)
+    elif stage == "features":
+        runner.run_features(force=force)
+    else:
+        runner.run_all(force=force)
+    return 0
+
+
+def _run_inat_preset(args: Namespace) -> int:
+    from .presets.inat import ApplicationService, Dependencies
+
+    project_root = args.project_dir.resolve()
+    log_path = project_root / "log.log"
+    logger = init_logger(log_path, logging.INFO)
+    preset_root = Path(__file__).resolve().parent / "presets" / "inat"
+
+    deps = Dependencies(
+        logger=logger,
+        project_root=project_root,
+        package_root=preset_root,
+        log_path=log_path,
+        version=get_git_hash(short=True),
+        git_branch=get_git_branch(),
     )
+    app = ApplicationService(deps)
+
+    command_name = f"inat:{args.inat_command}"
+    run_id = app.start_run(command_name, args)
+    logger.info("Run ID: %s", run_id)
+    try:
+        args.inat_func(args, app)
+        app.end_run(status="COMPLETED")
+        return 0
+    except InatDatasetToolsError as e:
+        app.end_run(status="FAILED", error=str(e))
+        print(f"✗ {e}", file=sys.stderr)
+        return 1
+    except Exception as e:
+        app.end_run(status="FAILED", error=str(e))
+        raise
 
 
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="inat-tools",
-        description="iNaturalist dataset ingestion, staging, and feature tools",
+        description="Project-agnostic DuckDB/SQL dataset pipeline & iNaturalist preset tools",
     )
-    parser.add_argument(
+    subparsers = parser.add_subparsers(title="commands", dest="command")
+
+    for name, help_text in [
+        ("run", "Run full SQL pipeline [raw -> stage -> features]"),
+        ("raw", "Run raw import SQL folder"),
+        ("stage", "Run staging SQL folder"),
+        ("features", "Run features SQL folder and exports"),
+    ]:
+        p = subparsers.add_parser(name, help=help_text)
+        _add_sql_pipeline_args(p)
+        p.set_defaults(func=lambda a, s=name: _run_generic(s, a))
+
+    # iNaturalist preset subcommand
+    inat_parser = subparsers.add_parser(
+        "inat",
+        help="Run iNaturalist-specific preset workflows (from inatML)",
+    )
+    inat_parser.add_argument(
         "--project-dir",
         type=Path,
         default=Path.cwd(),
-        help="Target project directory containing data/ (defaults to current working directory)",
+        help="Target project directory containing data/ (default: .)",
     )
+    inat_sub = inat_parser.add_subparsers(title="inat commands", dest="inat_command")
 
-    subparsers = parser.add_subparsers(
-        title="commands", description="Available commands"
-    )
+    def _add_common_inat(p: argparse.ArgumentParser):
+        p.add_argument("--force", "-f", action="store_true", help="Force re-run")
 
-    # Ingest command
-    ingest_parser = subparsers.add_parser(
-        "ingest",
-        help="Ingests data sources [local, s3, s3_test, api, photos]",
-    )
-    add_common_args(ingest_parser)
-    add_ingest_api_args(ingest_parser)
-    ingest_parser.set_defaults(func=ingest_cmd)
+    def _add_api_args(p: argparse.ArgumentParser):
+        p.add_argument("--rate", "-r", default=30, type=int, help="Requests per min")
+        p.add_argument(
+            "--ignore_not_found", "-i", action="store_true", help="Ignore 404/500"
+        )
 
-    ingest_subparsers = ingest_parser.add_subparsers(
-        title="module", description="Available modules"
-    )
+    ingest_p = inat_sub.add_parser("ingest", help="Ingest iNat data [local, s3, api, photos]")
+    _add_common_inat(ingest_p)
+    _add_api_args(ingest_p)
+    ingest_p.set_defaults(inat_func=lambda a, app: app.ingest(a))
+    ingest_sub = ingest_p.add_subparsers(title="ingest module", dest="ingest_module")
 
-    ingest_local_parser = ingest_subparsers.add_parser(
-        "local",
-        help="Ingests data from prior local CSV downloads",
-    )
-    add_common_args(ingest_local_parser)
-    ingest_local_parser.set_defaults(func=ingest_local_cmd)
+    for mod, h in [("local", "Local CSVs"), ("s3", "S3 metadata"), ("s3_test", "Test S3")]:
+        sp = ingest_sub.add_parser(mod, help=h)
+        _add_common_inat(sp)
+        fn_name = "test_s3" if mod == "s3_test" else f"ingest_{mod}"
+        sp.set_defaults(inat_func=lambda a, app, m=fn_name: getattr(app, m)(a))
 
-    ingest_s3_parser = ingest_subparsers.add_parser(
-        "s3",
-        help="Ingests metadata from S3",
-    )
-    add_common_args(ingest_s3_parser)
-    ingest_s3_parser.set_defaults(func=ingest_s3_cmd)
+    api_p = ingest_sub.add_parser("api", help="iNaturalist API enrichment")
+    _add_common_inat(api_p)
+    _add_api_args(api_p)
+    api_p.set_defaults(inat_func=lambda a, app: app.ingest_api(a))
 
-    ingest_s3_test_parser = ingest_subparsers.add_parser(
-        "s3_test",
-        help="Tests S3 connectivity and schemas",
-    )
-    add_common_args(ingest_s3_test_parser)
-    ingest_s3_test_parser.set_defaults(func=ingest_s3_test_cmd)
+    photos_p = ingest_sub.add_parser("photos", help="Download photos from S3")
+    _add_common_inat(photos_p)
+    photos_p.add_argument("--rate", "-r", default=300, type=int, help="Requests per min")
+    photos_p.add_argument("--concurrency", "-c", default=50, type=int, help="Workers")
+    photos_p.set_defaults(inat_func=lambda a, app: app.ingest_photos(a))
 
-    ingest_api_parser = ingest_subparsers.add_parser(
-        "api",
-        help="Ingest data from iNaturalist API",
-    )
-    add_common_args(ingest_api_parser)
-    add_ingest_api_args(ingest_api_parser)
-    ingest_api_parser.set_defaults(func=ingest_api_cmd)
+    inat_stage = inat_sub.add_parser("stage", help="Run iNat staging + graph SQL")
+    _add_common_inat(inat_stage)
+    inat_stage.set_defaults(inat_func=lambda a, app: app.stage(a))
 
-    ingest_photos_parser = ingest_subparsers.add_parser(
-        "photos",
-        help="Ingests photos from inaturalist-open-data.s3.amazonaws.com",
-    )
-    add_common_args(ingest_photos_parser)
-    ingest_photos_parser.add_argument(
-        "--rate", "-r", default=300, type=int, help="Requests per min"
-    )
-    ingest_photos_parser.add_argument(
-        "--concurrency", "-c", default=50, type=int, help="Active connections"
-    )
-    ingest_photos_parser.set_defaults(func=ingest_photos_cmd)
+    inat_feat = inat_sub.add_parser("features", help="Run iNat features + splits")
+    _add_common_inat(inat_feat)
+    inat_feat.set_defaults(inat_func=lambda a, app: app.features(a))
 
-    # Stage command
-    stage_parser = subparsers.add_parser("stage", help="Stage raw db")
-    add_common_args(stage_parser)
-    stage_parser.set_defaults(func=stage_cmd)
-
-    # Features command
-    features_parser = subparsers.add_parser("features", help="Create feature suite")
-    add_common_args(features_parser)
-    features_parser.set_defaults(func=features_cmd)
+    inat_parser.set_defaults(
+        func=lambda a: _run_inat_preset(a)
+        if hasattr(a, "inat_func")
+        else (inat_parser.print_help() or 0)
+    )
 
     return parser
 
@@ -157,44 +248,19 @@ def main():
     parser = create_parser()
     args = parser.parse_args()
 
-    project_root = args.project_dir.resolve()
-    log_path = project_root / "log.log"
-    logger = init_logger(log_path, logging.INFO)
-
-    try:
-        deps = Dependencies(
-            logger=logger,
-            project_root=project_root,
-            package_root=Path(__file__).resolve().parent,
-            log_path=log_path,
-            version=get_git_hash(short=True),
-            git_branch=get_git_branch(),
-        )
-    except Exception as e:
-        print(f"Configuration error: {e}", file=sys.stderr)
-        sys.exit(1)
-
-    app = ApplicationService(deps)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+    )
 
     try:
         if hasattr(args, "func"):
-            command_name = sys.argv[1] if len(sys.argv) > 1 else "unknown"
-            run_id = app.start_run(command_name, args)
-            logger.info("Run ID: %s", run_id)
-
-            exit_code = args.func(args, app)
-            status = "COMPLETED" if exit_code in (None, 0) else "FAILED"
-            app.end_run(status=status)
-            sys.exit(exit_code or 0)
-        else:
-            parser.print_help()
-            sys.exit(0)
+            sys.exit(args.func(args) or 0)
+        parser.print_help()
+        sys.exit(0)
     except KeyboardInterrupt:
-        app.end_run(status="CANCELLED")
         print("\nInterrupted by user", file=sys.stderr)
         sys.exit(130)
     except Exception as e:
-        logger.exception("Unexpected error")
-        app.end_run(status="FAILED", error=str(e))
-        print(f"Unexpected error: {e}", file=sys.stderr)
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)

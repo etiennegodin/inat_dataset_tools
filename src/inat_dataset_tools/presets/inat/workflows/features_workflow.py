@@ -1,9 +1,9 @@
 import logging
 
 from ..app.container import Dependencies
-from ..db import DuckDBAdapter, DuckDbSQL
+from ...sql_pipeline.db import DuckDBAdapter, DuckDbSQL
 from ..queries.params import TrainingSplitParams
-from ..utils.splits import splits_report
+from ...utils.splits import splits_report
 
 logger = logging.getLogger(__name__)
 

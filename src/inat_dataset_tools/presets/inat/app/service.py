@@ -5,8 +5,8 @@ Application service - orchestrates dataset ingestion, staging, and feature workf
 import logging
 from typing import Any, Callable, Optional
 
-from ..db.adapters.duckdb_adapter import DuckDBAdapter
-from ..db.lineage import LineageTracker
+from ...sql_pipeline.db.adapters.duckdb_adapter import DuckDBAdapter
+from ...sql_pipeline.db.lineage import LineageTracker
 from ..queries.params import TrainingSplitParams
 from ..workflows import (
     features_workflow,

@@ -4,9 +4,10 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Union
+from typing import TYPE_CHECKING, Union
 
-import duckdb
+if TYPE_CHECKING:
+    import duckdb
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ class DuckDbWriter:
 
     def __init__(
         self,
-        con: duckdb.DuckDBPyConnection,
+        con: "duckdb.DuckDBPyConnection",
         table_name: str,
         version: str = "na",
         batch_size: int = 100,

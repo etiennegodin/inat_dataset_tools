@@ -13,6 +13,41 @@ class LineageTracker:
         self.con = con
         self.run_id = run_id or uuid.uuid4()
 
+    def ensure_schema(self) -> None:
+        """Create meta.runs and meta.lineage tables if they do not exist."""
+        self.con.execute("CREATE SCHEMA IF NOT EXISTS meta;")
+        self.con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS meta.runs (
+                run_id UUID PRIMARY KEY,
+                command VARCHAR,
+                status VARCHAR,
+                config JSON,
+                git_hash VARCHAR,
+                git_branch VARCHAR,
+                started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                ended_at TIMESTAMP,
+                error_message VARCHAR
+            );
+            """
+        )
+        self.con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS meta.lineage (
+                lineage_id UUID PRIMARY KEY,
+                run_id UUID,
+                task_name VARCHAR,
+                status VARCHAR,
+                inputs_hash VARCHAR,
+                metadata JSON,
+                started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                ended_at TIMESTAMP,
+                error_message VARCHAR,
+                outputs_path VARCHAR
+            );
+            """
+        )
+
     def start_run(self, command: str, config: dict, git_hash: str, git_branch: str):
         """Register the start of a new pipeline run."""
         logger.info(f"Starting run {self.run_id} for command: {command}")

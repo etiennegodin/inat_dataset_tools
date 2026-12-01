@@ -4,7 +4,7 @@ from typing import Any
 
 import duckdb
 
-from ...exceptions import DBConnectionError, DBError
+from ....exceptions import DBConnectionError, DBError
 
 logger = logging.getLogger(__name__)
 
@@ -15,10 +15,14 @@ class DuckDBAdapter:
         db_path: str | Path,
         schema_path: Path | None = None,
         read_only: bool = False,
+        extensions: list[str] | None = None,
+        s3_region: str = "us-east-1",
     ):
         self.db_path = db_path
         self.schema_path = schema_path
         self.read_only = read_only
+        self.extensions = list(extensions) if extensions else []
+        self.s3_region = s3_region
         self._con: duckdb.DuckDBPyConnection | None = None
         self._attached_aliases: set[str] = set()
 
@@ -98,12 +102,15 @@ class DuckDBAdapter:
         self._con.execute("SET search_path = 'main';")
 
     def _setup_connection(self):
-        """Install and load required extensions."""
-        self._con.execute("INSTALL spatial; LOAD spatial;")
-        self._con.execute("INSTALL httpfs; LOAD httpfs;")
-        self._con.execute("SET s3_region='us-east-1';")
-        self._con.install_extension("duckpgq", repository="community")
-        self._con.load_extension("duckpgq")
+        """Install and load configured DuckDB extensions."""
+        for ext in self.extensions:
+            if ext == "duckpgq":
+                self._con.install_extension("duckpgq", repository="community")
+                self._con.load_extension("duckpgq")
+            else:
+                self._con.execute(f"INSTALL {ext}; LOAD {ext};")
+                if ext == "httpfs" and self.s3_region:
+                    self._con.execute(f"SET s3_region='{self.s3_region}';")
 
     def _init_resources(self):
         """Initialize schemas and macros if paths are provided."""

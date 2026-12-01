@@ -6,30 +6,35 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-inat_dataset_tools = ["queries/**/*.sql"]
+inat_dataset_tools = ["presets/inat/queries/**/*.sql"]
 
 [project]
 name = "inat_dataset_tools"
-version = "0.1.0"
-description = "Shared iNaturalist dataset ingestion, staging, SQL, and feature tools"
+version = "0.2.0"
+description = "Decoupled iNaturalist API/photo client and generic DuckDB/SQL dataset pipeline"
 authors = [{ name = "Etienne Godin", email = "etiennegodin@duck.com" }]
 requires-python = ">=3.10"
 
-dependencies = [
+dependencies = []
+
+[project.optional-dependencies]
+client = [
     "aiofiles",
     "aiohttp",
     "aiolimiter",
-    "duckdb>=1.4",
-    "pandas",
-    "psutil",
-    "requests",
-    "semver",
-    "sqlparams",
     "tqdm",
 ]
-
-[project.optional-dependencies]
+sql = [
+    "duckdb>=1.4",
+    "pandas",
+    "pyyaml",
+    "sqlparams",
+]
+all = [
+    "inat_dataset_tools[client,sql]",
+]
 dev = [
+    "inat_dataset_tools[client,sql]",
     "pytest",
     "pytest-cov",
     "ruff",
