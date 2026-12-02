@@ -2,11 +2,7 @@
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools.packages.find]
-where = ["src"]
 
-[tool.setuptools.package-data]
-inat_dataset_tools = ["presets/inatml/queries/**/*.sql"]
 
 [project]
 name = "inat_dataset_tools"
@@ -22,7 +18,7 @@ client = [
     "aiofiles",
     "aiohttp",
     "aiolimiter",
-    "tqdm",
+    "tqdm"
 ]
 sql = [
     "duckdb>=1.4",
@@ -67,3 +63,9 @@ dialect = "duckdb"
 templater = "placeholder"
 rules = "layout"
 exclude_rules = "AM04, AL05, LT05"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+inat_dataset_tools = ["presets/inatml/queries/**/*.sql"]
