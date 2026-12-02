@@ -19,7 +19,9 @@ logger = logging.getLogger(__name__)
 
 
 class SQLEngine(ABC):
-    def __init__(self, con: DBConnection, sql_dir: Path, ignore_params: bool = False):
+    def __init__(
+        self, con: DBConnection, sql_dir: Path | str, ignore_params: bool = False
+    ):
         self.con = con
         self.sql_dir = Path(sql_dir)
         self.ignore_params = ignore_params
@@ -127,11 +129,9 @@ class SQLEngine(ABC):
 
 class DuckDbSQL(SQLEngine):
     def __init__(
-        self, adapter: DuckDBAdapter, sql_dir: Path, ignore_params: bool = False
-    ):
-        self.con = adapter
-        self.sql_dir = Path(sql_dir)
-        self.ignore_params = ignore_params
+        self, adapter: DuckDBAdapter, sql_dir: Path | str, ignore_params: bool = False
+    ) -> None:
+        super().__init__(con=adapter, sql_dir=sql_dir, ignore_params=ignore_params)
 
     def _parametrise_query(self, query: str, params: dict) -> tuple[str, list]:
         """Change for sql flavor"""

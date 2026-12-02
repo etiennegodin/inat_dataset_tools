@@ -41,28 +41,37 @@ class DuckDBAdapter:
             self._setup_connection()
             self._init_resources()
         except duckdb.Error as e:
+            self.close()
             logger.error("DuckDB connection failed: %s", e)
-            raise DBConnectionError(str(e), file=self.db_path) from e
+            raise DBConnectionError(str(e), file=str(self.db_path)) from e
         except Exception:
-            if self._con:
-                self._con.close()
+            self.close()
             raise
 
         return self
+
+    @property
+    def raw_connection(self) -> duckdb.DuckDBPyConnection:
+        if self._con is None:
+            raise DBConnectionError(
+                "Database connection not established. Use within context manager."
+            )
+        return self._con
+
+    def close(self) -> None:
+        if self._con is not None:
+            self._con.close()
+            self._con = None
+            logger.debug("DuckDB connection closed")
 
     def attach_readonly_database(self, db_path: str | Path, alias: str):
         """Lazily attach another database in read-only mode."""
         if alias in self._attached_aliases:
             return
 
-        if not self._con:
-            raise DBConnectionError(
-                "Database connection not established. Use within context manager."
-            )
-
         logger.info("Attaching database %s as %s (READ_ONLY)", db_path, alias)
         try:
-            self._con.execute(f"ATTACH '{db_path}' AS {alias} (READ_ONLY)")
+            self.raw_connection.execute(f"ATTACH '{db_path}' AS {alias} (READ_ONLY)")
             self._attached_aliases.add(alias)
         except duckdb.Error as e:
             logger.error("Failed to attach database %s: %s", db_path, e)
@@ -72,7 +81,7 @@ class DuckDBAdapter:
         self, attached_alias: str, ignore_schemas: list = ["meta", "tests"]
     ):
         # Creating a view in database that points to attached db
-        schemas = self._con.execute(
+        schemas = self.raw_connection.execute(
             f"""SELECT schema_name
                     FROM information_schema.schemata
                     WHERE catalog_name = '{attached_alias}'"""
@@ -84,8 +93,8 @@ class DuckDBAdapter:
             if schema in ignore_schemas:
                 continue
 
-            self._con.execute(f"CREATE SCHEMA IF NOT EXISTS {schema};")
-            tables = self._con.execute(
+            self.raw_connection.execute(f"CREATE SCHEMA IF NOT EXISTS {schema};")
+            tables = self.raw_connection.execute(
                 f"""SELECT table_name
                 FROM information_schema.tables
                 WHERE table_catalog = '{attached_alias}'
@@ -93,24 +102,24 @@ class DuckDBAdapter:
             ).fetchall()
             for (table,) in tables:
                 # Creating a view in features database that points to raw db
-                self._con.execute(
+                self.raw_connection.execute(
                     f"""CREATE OR REPLACE VIEW {schema}.{table} AS
                     SELECT *
                     FROM {attached_alias}.{schema}.{table};"""
                 )
         # Set search path to prioritize local schemas
-        self._con.execute("SET search_path = 'main';")
+        self.raw_connection.execute("SET search_path = 'main';")
 
     def _setup_connection(self):
         """Install and load configured DuckDB extensions."""
         for ext in self.extensions:
             if ext == "duckpgq":
-                self._con.install_extension("duckpgq", repository="community")
-                self._con.load_extension("duckpgq")
+                self.raw_connection.install_extension("duckpgq", repository="community")
+                self.raw_connection.load_extension("duckpgq")
             else:
-                self._con.execute(f"INSTALL {ext}; LOAD {ext};")
+                self.raw_connection.execute(f"INSTALL {ext}; LOAD {ext};")
                 if ext == "httpfs" and self.s3_region:
-                    self._con.execute(f"SET s3_region='{self.s3_region}';")
+                    self.raw_connection.execute(f"SET s3_region='{self.s3_region}';")
 
     def _init_resources(self):
         """Initialize schemas and macros if paths are provided."""
@@ -120,10 +129,14 @@ class DuckDBAdapter:
 
     def _init_schema(self):
         """Run all .sql files in the schema directory."""
-        logger.debug(self.schema_path)
-        for sql_file in sorted(self.schema_path.glob("*.sql")):
+        schema_path = self.schema_path
+        if schema_path is None:
+            return
+
+        logger.debug(schema_path)
+        for sql_file in sorted(schema_path.glob("*.sql")):
             try:
-                self._con.execute(sql_file.read_text())
+                self.raw_connection.execute(sql_file.read_text())
                 logger.debug(f"Ran {sql_file} schema")
             except duckdb.Error as e:
                 logger.error("Error initializing schema from %s: %s", sql_file, e)
@@ -132,24 +145,22 @@ class DuckDBAdapter:
         """Run all .sql files in the macros directory."""
         for sql_file in sorted(macro_path.glob("*.sql")):
             try:
-                self._con.execute(sql_file.read_text())
+                self.raw_connection.execute(sql_file.read_text())
             except duckdb.Error as e:
                 logger.error("Error loading macro from %s: %s", sql_file, e)
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        if self._con:
-            self._con.close()
-            logger.debug("DuckDB connection closed")
+        self.close()
         return False
 
     def execute(self, query: str, params: Any | None = None, script: str | None = None):
         try:
-            return self._con.execute(query, params)
+            return self.raw_connection.execute(query, params)
         except duckdb.Error as e:
             raise DBError(str(e), script=script, details={"params": params}) from e
 
     def executemany(self, query: str, params: list[tuple]):
-        return self._con.executemany(query, params)
+        return self.raw_connection.executemany(query, params)
 
     def commit(self):
-        return self._con.commit()
+        return self.raw_connection.commit()
