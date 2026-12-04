@@ -35,7 +35,7 @@ class IngestPhotosParams:
     extension: str = "jpg"
     size: str = "medium"
     item_id: str = "photo_id"
-    label: str = "controlled_value_id"
+    label: str | None = None
 
 
 @dataclass

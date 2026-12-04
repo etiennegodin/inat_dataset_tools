@@ -66,13 +66,16 @@ async def worker(
             break
 
         try:
+            subfolder = (
+                str(item[params.label]) if params.label is not None else None
+            )
             await _download_photo(
                 session,
                 fetcher,
                 writer,
                 db_writer,
                 str(item[params.item_id]),
-                str(item[params.label]),
+                subfolder,
                 params.extension,
                 params.size,
             )
@@ -84,6 +87,7 @@ async def worker(
 async def execute_async(
     items: List[Dict],
     parent_folder: str,
+    target_table:str,
     rate: int,
     params: IngestPhotosParams,
     db_con: duckdb.DuckDBPyConnection,
@@ -101,7 +105,7 @@ async def execute_async(
     # Initialize DB writer once for the session
     async with aiohttp.ClientSession() as session:
         with DuckDbWriter(
-            db_con, "raw.ingested_photos", version=version, batch_size=100
+            db_con, target_table, version=version, batch_size=100
         ) as db_writer:
             with tqdm(total=len(items), desc="Downloading photos") as pbar:
                 workers = [
@@ -139,14 +143,18 @@ def execute(deps: Dependencies, rate: int | None = None, concurrency: int | None
         extension=pcfg.extension,
         size=pcfg.size,
         item_id=pcfg.item_id,
-        label=pcfg.label,
+        label= None if pcfg.label == "None" else pcfg.label ,
     )
     with DuckDBAdapter(
         deps.RAW_DB_PATH,
         schema_path=deps.SQL_SCHEMA_RAW_PATH,
         extensions=deps.DUCKDB_EXTENSIONS,
     ) as con:
+
         sql_api = DuckDbSQL(con, deps.SQL_API_PATH)
+
+        # Create table if first request
+        sql_api.execute("create_api_raw_table",  table_name=pcfg.target_table )
 
         query = f"""
             SELECT s.*
@@ -167,6 +175,7 @@ def execute(deps: Dependencies, rate: int | None = None, concurrency: int | None
             execute_async(
                 items,
                 deps.PHOTO_PARENT_FOLDER,
+                pcfg.target_table,
                 effective_rate,
                 params,
                 con._con,
