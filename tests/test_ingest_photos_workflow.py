@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from inat_dataset_tools.ingest import ingest_photos_workflow
-from inat_dataset_tools.presets.inatml.queries.params import IngestPhotosParams
+from inat_dataset_tools.ingest.params import IngestPhotosParams
 
 
 @pytest.mark.parametrize(

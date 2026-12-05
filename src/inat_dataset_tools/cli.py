@@ -15,8 +15,6 @@ from .sql_pipeline import (
 )
 from .utils import get_git_branch, get_git_hash, init_logger
 
-PRESET_CHOICES = ("inatml",)
-
 
 def _parse_source_arg(raw: str) -> SourceSpec:
     """Parse --source name=path[:table] into a SourceSpec."""
@@ -43,25 +41,19 @@ def _parse_export_arg(raw: str) -> ExportSpec:
 
 
 def _build_sql_config(args: Namespace) -> SQLPipelineConfig:
-    preset = getattr(args, "preset", None)
     config_file = getattr(args, "config", None)
     has_dirs = any(
-        getattr(args, k, None)
-        for k in ("raw_dir", "stage_dir", "features_dir")
+        getattr(args, k, None) for k in ("raw_dir", "stage_dir", "features_dir")
     )
 
-    if not config_file and not preset and not has_dirs:
+    if not config_file and not has_dirs:
         raise ValueError(
-            "Provide --config pipeline.yaml, --preset inatml, or at least one of "
+            "Provide --config pipeline.yaml or at least one of "
             "--raw-dir / --stage-dir / --features-dir."
         )
 
     if config_file:
         cfg = load_pipeline_config(config_file)
-    elif preset == "inatml":
-        from .presets.inatml import get_inatml_sql_config
-
-        cfg = get_inatml_sql_config(project_root=Path.cwd())
     else:
         cfg = SQLPipelineConfig(db_path=Path("data/dataset.duckdb"))
 
@@ -92,12 +84,8 @@ def _build_sql_config(args: Namespace) -> SQLPipelineConfig:
 
 
 def _add_sql_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--config", "-c", type=Path, help="Path to pipeline.yaml / .json")
     parser.add_argument(
-        "--preset",
-        choices=PRESET_CHOICES,
-        default=None,
-        help="Optional built-in preset defaults (e.g. inatml)",
+        "--config", "-c", type=Path, help="Path to pipeline.yaml / .json"
     )
     parser.add_argument("--db", type=Path, help="Primary DuckDB database path")
     parser.add_argument(
@@ -157,8 +145,12 @@ def _run_sql_command(stage: str, args: Namespace) -> int:
 
 
 def _run_ingest_command(args: Namespace) -> int:
-    from .ingest import ApplicationService, Dependencies, PipelineConfig, load_inat_config
-    from .presets.inatml import QUERIES_DIR, get_inatml_ingest_config
+    from .ingest import (
+        ApplicationService,
+        Dependencies,
+        PipelineConfig,
+        load_inat_config,
+    )
 
     project_root = args.project_dir.resolve()
     log_path = project_root / "log.log"
@@ -166,19 +158,15 @@ def _run_ingest_command(args: Namespace) -> int:
 
     if getattr(args, "config", None):
         cfg = load_inat_config(args.config)
-    elif getattr(args, "preset", None) == "inatml":
-        cfg = get_inatml_ingest_config()
     else:
         cfg = PipelineConfig()
 
     if getattr(args, "db", None):
         cfg.paths.db_path = str(args.db)
 
-    # Default query_dir falls back to presets/inatml when package_root/queries is used
     deps = Dependencies(
         logger=logger,
         project_root=project_root,
-        package_root=QUERIES_DIR.parent,
         log_path=log_path,
         version=get_git_hash(short=True),
         git_branch=get_git_branch(),
@@ -225,7 +213,7 @@ def create_parser() -> argparse.ArgumentParser:
         _add_sql_args(p)
         p.set_defaults(func=lambda a, s=name: _run_sql_command(s, a))
 
-    sql_parser.set_defaults(func=lambda a: (sql_parser.print_help() or 0))
+    sql_parser.set_defaults(func=lambda a: sql_parser.print_help() or 0)
 
     # 2. Ingest domain: inat-tools ingest [local|s3|s3_test|api|photos]
     ingest_parser = subparsers.add_parser(
@@ -239,17 +227,21 @@ def create_parser() -> argparse.ArgumentParser:
         help="Target project directory containing data/ (default: .)",
     )
     ingest_parser.add_argument(
-        "--config", "-c", type=Path, default=None, help="Optional ingest config YAML/JSON"
+        "--config",
+        "-c",
+        type=Path,
+        default=None,
+        help="Optional ingest config YAML/JSON",
     )
     ingest_parser.add_argument(
-        "--preset",
-        choices=PRESET_CHOICES,
-        default=None,
-        help="Optional built-in preset defaults (e.g. inatml)",
+        "--db", type=Path, default=None, help="Override DuckDB path"
     )
-    ingest_parser.add_argument("--db", type=Path, default=None, help="Override DuckDB path")
-    ingest_parser.add_argument("--force", "-f", action="store_true", help="Force re-run")
-    ingest_parser.add_argument("--rate", "-r", default=30, type=int, help="API requests/min")
+    ingest_parser.add_argument(
+        "--force", "-f", action="store_true", help="Force re-run"
+    )
+    ingest_parser.add_argument(
+        "--rate", "-r", default=30, type=int, help="API requests/min"
+    )
     ingest_parser.add_argument(
         "--ignore_not_found", "-i", action="store_true", help="Ignore 404/500"
     )
@@ -258,7 +250,9 @@ def create_parser() -> argparse.ArgumentParser:
         func=_run_ingest_command,
     )
 
-    ingest_sub = ingest_parser.add_subparsers(title="ingest modules", dest="ingest_module")
+    ingest_sub = ingest_parser.add_subparsers(
+        title="ingest modules", dest="ingest_module"
+    )
 
     for mod, help_text in [
         ("local", "Ingest local CSVs into DuckDB"),
@@ -273,10 +267,14 @@ def create_parser() -> argparse.ArgumentParser:
             func=_run_ingest_command,
         )
 
-    api_p = ingest_sub.add_parser("api", help="Enrich missing items from iNaturalist API")
+    api_p = ingest_sub.add_parser(
+        "api", help="Enrich missing items from iNaturalist API"
+    )
     api_p.add_argument("--force", "-f", action="store_true", help="Force re-run")
     api_p.add_argument("--rate", "-r", default=30, type=int, help="Requests/min")
-    api_p.add_argument("--ignore_not_found", "-i", action="store_true", help="Ignore 404/500")
+    api_p.add_argument(
+        "--ignore_not_found", "-i", action="store_true", help="Ignore 404/500"
+    )
     api_p.set_defaults(
         ingest_func=lambda a, app: app.ingest_api(a),
         func=_run_ingest_command,

@@ -1,14 +1,15 @@
 import asyncio
 import logging
 
-from .container import Dependencies
-from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
 from ..inat_client import (
     DuckDbWriter,
     EndpointConfig,
     RateLimiterFetcher,
     make_client,
 )
+from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from .api_requests import ensure_api_raw_table, fetch_missing_items
+from .container import Dependencies
 
 logger = logging.getLogger(__name__)
 
@@ -25,14 +26,14 @@ def execute(deps: Dependencies, rate: int, ignore_not_found: bool) -> None:
         sql_api.execute("extract_species_list")
 
         # 1 Create table to receive api data
-        sql_api.execute("create_api_raw_table", table_name=TARGET_TABLE_NAME)
+        ensure_api_raw_table(con, TARGET_TABLE_NAME)
 
         # 2 Get missing items not collected
-        df = sql_api.fetch_df(
-            "fetch_missing_items",
+        df = fetch_missing_items(
+            con,
             source_key=SOURCE_KEY,
-            source_table_name=SOURCE_TABLE_NAME,
-            target_table_name=TARGET_TABLE_NAME,
+            source_table=SOURCE_TABLE_NAME,
+            target_table=TARGET_TABLE_NAME,
         )
         items = df[SOURCE_KEY].to_list()
 

@@ -112,7 +112,7 @@ class FeaturesConfig:
 
 @dataclass
 class PipelineConfig:
-    """Master configuration for the configurable iNat preset."""
+    """Master configuration for iNaturalist ingestion."""
 
     paths: PathsConfig = field(default_factory=PathsConfig)
     ingest: IngestConfig = field(default_factory=IngestConfig)
@@ -138,7 +138,7 @@ def _coerce_dates(d: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_inat_config(config_path: str | Path) -> PipelineConfig:
-    """Load an iNat preset PipelineConfig from a YAML or JSON file."""
+    """Load a PipelineConfig from a YAML or JSON file."""
     path = Path(config_path).resolve()
     text = path.read_text()
     data = (

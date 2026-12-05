@@ -6,10 +6,11 @@ import aiohttp
 import duckdb
 from tqdm.asyncio import tqdm
 
-from .container import Dependencies
-from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
 from ..inat_client import BinaryFetcher, DuckDbWriter, LocalBinaryWriter
-from ..presets.inatml.queries.params import IngestPhotosParams
+from ..sql_pipeline.db import DuckDBAdapter
+from .api_requests import ensure_api_raw_table, fetch_missing_items
+from .container import Dependencies
+from .params import IngestPhotosParams
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +67,7 @@ async def worker(
             break
 
         try:
-            subfolder = (
-                str(item[params.label]) if params.label is not None else None
-            )
+            subfolder = str(item[params.label]) if params.label is not None else None
             await _download_photo(
                 session,
                 fetcher,
@@ -87,7 +86,7 @@ async def worker(
 async def execute_async(
     items: List[Dict],
     parent_folder: str,
-    target_table:str,
+    target_table: str,
     rate: int,
     params: IngestPhotosParams,
     db_con: duckdb.DuckDBPyConnection,
@@ -134,7 +133,9 @@ async def execute_async(
     writer.close()
 
 
-def execute(deps: Dependencies, rate: int | None = None, concurrency: int | None = None) -> None:
+def execute(
+    deps: Dependencies, rate: int | None = None, concurrency: int | None = None
+) -> None:
     """Workflow entry point to download a list of photos driven by deps.config.photos."""
     pcfg = deps.config.photos
     effective_rate = rate if rate is not None else pcfg.rate
@@ -143,27 +144,22 @@ def execute(deps: Dependencies, rate: int | None = None, concurrency: int | None
         extension=pcfg.extension,
         size=pcfg.size,
         item_id=pcfg.item_id,
-        label= None if pcfg.label == "None" else pcfg.label ,
+        label=None if pcfg.label == "None" else pcfg.label,
     )
     with DuckDBAdapter(
         deps.RAW_DB_PATH,
         schema_path=deps.SQL_SCHEMA_RAW_PATH,
         extensions=deps.DUCKDB_EXTENSIONS,
     ) as con:
-
-        sql_api = DuckDbSQL(con, deps.SQL_API_PATH)
-
-        # Create table if first request
-        sql_api.execute("create_api_raw_table",  table_name=pcfg.target_table )
-
-        query = f"""
-            SELECT s.*
-            FROM {pcfg.source_table} s
-            LEFT JOIN {pcfg.target_table} p
-                ON CAST(s.{params.item_id} AS VARCHAR) = p.raw_id
-            WHERE p.raw_id IS NULL
-        """
-        df = sql_api.fetch_df_query(query)
+        ensure_api_raw_table(con, pcfg.target_table)
+        df = fetch_missing_items(
+            con,
+            source_key=params.item_id,
+            source_table=pcfg.source_table,
+            target_table=pcfg.target_table,
+            cast_source_key=True,
+            select_all=True,
+        )
         items = df.to_dict(orient="records")
 
         if not items:

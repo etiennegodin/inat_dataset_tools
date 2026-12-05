@@ -1,8 +1,6 @@
 import asyncio
 import logging
 
-from .container import Dependencies
-from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
 from ..inat_client import (
     DuckDbWriter,
     EndpointConfig,
@@ -10,6 +8,9 @@ from ..inat_client import (
     make_client,
 )
 from ..inat_client.registery import OBSERVATIONS_FIELDS
+from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from .api_requests import ensure_api_raw_table, fetch_missing_items
+from .container import Dependencies
 
 logger = logging.getLogger(__name__)
 
@@ -17,14 +18,12 @@ logger = logging.getLogger(__name__)
 def execute(deps: Dependencies, rate: int, ignore_not_found: bool) -> None:
     cfg = deps.config.api_observations
     with DuckDBAdapter(deps.RAW_DB_PATH, extensions=deps.DUCKDB_EXTENSIONS) as con:
-        sql_api = DuckDbSQL(con, deps.SQL_API_PATH)
-        sql_api.execute("create_api_raw_table", table_name=cfg.target_table)
-
-        df = sql_api.fetch_df(
-            "fetch_missing_items",
+        ensure_api_raw_table(con, cfg.target_table)
+        df = fetch_missing_items(
+            con,
             source_key=cfg.source_key,
-            source_table_name=cfg.source_table,
-            target_table_name=cfg.target_table,
+            source_table=cfg.source_table,
+            target_table=cfg.target_table,
         )
         items = df[cfg.source_key].to_list()
 

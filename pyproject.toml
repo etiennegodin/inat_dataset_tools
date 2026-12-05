@@ -66,6 +66,3 @@ exclude_rules = "AM04, AL05, LT05"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-inat_dataset_tools = ["presets/inatml/queries/**/*.sql"]

@@ -1,66 +1,100 @@
 # inat_dataset_tools
 
-Decoupled iNaturalist API/photo client (`inat_client`) and project-agnostic DuckDB/SQL dataset pipeline (`sql_pipeline`), plus the original `inatML` workflows as an optional preset (`presets.inat`).
+Reusable iNaturalist data tooling for dataset ingestion, DuckDB-based SQL
+pipelines, and asynchronous API/photo access.
 
----
+The package has two building blocks:
 
-## Installation & Extras
+- `inat_dataset_tools.inat_client`: rate-limited iNaturalist API and photo
+  clients.
+- `inat_dataset_tools.sql_pipeline`: CSV, Parquet, S3, and DuckDB sources plus
+  ordered SQL stages, exports, and content-based lineage.
 
-Install only what your project needs:
+It also includes optional iNaturalist ingestion workflows. Project-specific
+SQL, including staging and feature queries, is supplied by the consuming
+project rather than bundled with this package.
+
+## Installation
+
+Use the conda environment for this repository, or activate another environment
+that has Python 3.10 or newer.
+
+From the root of a project that contains this package as a subdirectory:
 
 ```bash
-# Client only (aiohttp, aiolimiter, aiofiles, tqdm — no duckdb/pandas/sqlparams)
-pip install -e "/home/etienne/projects/inat_dataset_tools[client]"
-
-# SQL pipeline only (duckdb, pandas, pyyaml, sqlparams — no aiohttp/aiolimiter)
-pip install -e "/home/etienne/projects/inat_dataset_tools[sql]"
-
-# Everything (client + sql_pipeline + inat preset)
-pip install -e "/home/etienne/projects/inat_dataset_tools[all]"
+pip install -e "./external/inat_dataset_tools[all]"
 ```
 
-### As a Git Submodule
+Install only the dependencies needed for a use case:
+
 ```bash
-git submodule add <repo-url-or-local-path> external/inat_dataset_tools
-pip install -e "external/inat_dataset_tools[client]"
+# API and photo client only
+pip install -e "./external/inat_dataset_tools[client]"
+
+# Generic DuckDB/SQL pipeline only
+pip install -e "./external/inat_dataset_tools[sql]"
+
+# Client, SQL pipeline, and ingestion workflows
+pip install -e "./external/inat_dataset_tools[all]"
 ```
 
----
+The `inat-tools` command is available after installation.
 
-## 1. `inat_client` (Standalone Async API & Photo Client)
+## Components
 
-Zero dependency on `sql_pipeline` or `workflows`. Import directly via `inat_dataset_tools.inat_client`:
+| Component | Use it for |
+|---|---|
+| `inat_client` | Calling iNaturalist endpoints or downloading photos asynchronously |
+| `sql_pipeline` | Executing a declarative DuckDB dataset pipeline |
+| `ingest` | Loading local/S3 data and enriching observations from the API |
+
+### `inat_client`
+
+The client package does not require DuckDB or the SQL pipeline.
 
 ```python
 from inat_dataset_tools.inat_client import (
+    BinaryFetcher,
     EndpointConfig,
+    LocalBinaryWriter,
+    PhotoClient,
     PhotoConfig,
     RateLimiterFetcher,
-    BinaryFetcher,
-    LocalBinaryWriter,
-    DuckDbWriter,
     make_client,
+)
+
+endpoint = EndpointConfig(
+    url="https://api.inaturalist.org/v1/observations",
 )
 ```
 
-- **Configs**: `EndpointConfig`, `PhotoConfig`
-- **Clients**: `BatchEndpointClient`, `ParametrizedEndpointClient`, `PhotoClient` (dispatched via `make_client`)
-- **Fetchers**: `RateLimiterFetcher`, `BinaryFetcher` (with `fallback_extensions` & `ignore_not_found`), `MockFetcher`
-- **Writers**: `LocalBinaryWriter(target_dir)` (supports `write(data, filename, subfolder=None)`), `DuckDbWriter(con, table_name, batch_size=100)` (lazy `duckdb` dependency), `NullWriter`
-- **Protocols & Fields**: `JsonFetcherProtocol`, `BinaryFetcherProtocol`, `JsonWriterProtocol`, `BinaryWriterProtocol`, `registery.OBSERVATIONS_FIELDS`, `registery.PHENOLOGY_FIELDS`
+Public classes include:
 
----
+- endpoint clients: `BatchEndpointClient`, `ParametrizedEndpointClient`
+- photo client: `PhotoClient`
+- fetchers: `RateLimiterFetcher`, `BinaryFetcher`, `MockFetcher`
+- writers: `LocalBinaryWriter`, `DuckDbWriter`, `NullWriter`
+- configuration: `EndpointConfig`, `PhotoConfig`
+- dispatch helper: `make_client`
 
-## 2. `sql_pipeline` (Project-Agnostic DuckDB / SQL Pipeline)
+Protocols and reusable iNaturalist field registries are also exported from
+`inat_dataset_tools.inat_client`.
 
-Run ordered SQL folders (`raw`, `stage`, `features`) against any CSV, Parquet, S3, or external DuckDB source using `pipeline.yaml` and/or CLI flags.
+### `sql_pipeline`
 
-### Example `pipeline.yaml`
+The generic SQL runner executes ordered scripts in three optional folders:
+`raw`, `stage`, and `features`. Each folder is sorted by filename unless
+explicit steps are declared in YAML.
+
+Create a `pipeline.yaml` like:
 
 ```yaml
 db_path: data/dataset.duckdb
-features_db_path: data/features_store.duckdb   # optional: split DB with read-only proxy schemas
-extensions: []                                  # optional: e.g. [httpfs, spatial, duckpgq]
+features_db_path: data/features.duckdb
+
+extensions:
+  - httpfs
+
 macros_dir: sql/macros
 schema_dir: sql/schema
 
@@ -68,80 +102,182 @@ params:
   min_id: 1
 
 sources:
-  - name: obs_csv
-    path: data/raw/obs.csv                      # auto-detected CSV -> view sources.obs_csv
-  - name: taxa_ref
-    path: data/external/taxa.duckdb             # attached read-only -> view sources.taxa_ref
-    table: ref.taxa
+  - name: observations
+    path: data/raw/observations.csv
+  - name: taxa
+    path: data/reference.duckdb
+    table: reference.taxa
 
-raw: sql/raw                                    # runs *.sql in sorted filename order
+raw: sql/raw
+
 stage:
   dir: sql/stage
   params:
     window_days: 30
-  steps:                                        # optional explicit order & per-step overrides
+  steps:
     - 01_clean.sql
     - script: 02_graph.sql
       ignore_params: true
+
 features: sql/features
 
 exports:
   - source: features.training
-    path: data/out/training.parquet
+    path: data/training.parquet
     format: parquet
 ```
 
-> **Note:** Avoid naming a DuckDB file the same as a schema you create inside it (e.g. `raw.duckdb` + `CREATE SCHEMA raw`), as DuckDB treats the filename stem as the catalog name. Use names like `dataset.duckdb` or `inat_raw.duckdb`.
+Relative paths in the YAML file are resolved relative to the YAML file itself.
 
-### CLI Usage (`inat-tools sql`)
+Run it with:
 
 ```bash
-# Run with pipeline.yaml
 inat-tools sql run --config pipeline.yaml
+inat-tools sql raw --config pipeline.yaml
 inat-tools sql stage --config pipeline.yaml --force
 inat-tools sql features --config pipeline.yaml
+```
 
-# Or pass paths & sources directly via CLI flags
+The default stage order is:
+
+1. `raw`: import or normalize source data.
+2. `stage`: transform data into reusable tables/views.
+3. `features`: derive feature tables and export configured outputs.
+
+When `features_db_path` is set, feature scripts run in that database and a
+read-only proxy schema for the raw database is attached as `raw_db`.
+
+Supported source forms are CSV, Parquet, S3, and DuckDB:
+
+```yaml
+sources:
+  - name: local_csv
+    path: data/raw.csv
+  - name: local_parquet
+    path: data/raw.parquet
+  - name: s3_data
+    path: s3://bucket/path/data.parquet
+  - name: external_db
+    path: data/reference.duckdb
+    table: reference.taxa
+```
+
+Sources are registered in DuckDB under `sources.<name>`. A DuckDB source
+requires an explicit `table`.
+
+You can also define every piece of a pipeline on the command line:
+
+```bash
 inat-tools sql run \
   --db data/dataset.duckdb \
-  --source obs=data/obs.csv \
-  --source taxa=data/taxa.duckdb:ref.taxa \
+  --source observations=data/observations.csv \
+  --source taxa=data/reference.duckdb:reference.taxa \
   --raw-dir sql/raw \
   --stage-dir sql/stage \
   --features-dir sql/features \
-  --export features.training=data/out/training.parquet
+  --export features.training=data/training.parquet
 ```
 
-### Smart Lineage
-When `lineage: true` (default), `LineageTracker` hashes the SQL files in each folder, resolved `params`, and `sources` into `inputs_hash` in `meta.lineage`. Unchanged stages are skipped automatically; editing a SQL file, param, or source triggers a re-run without needing `--force`.
+Use `--no-lineage` to disable run tracking. Otherwise the runner stores run
+and task metadata in `meta.runs`, `meta.tasks`, and `meta.lineage`. It hashes
+SQL content, parameters, and source declarations, so an unchanged stage is
+skipped automatically. Use `--force` to rerun it anyway.
 
----
+> Avoid giving a DuckDB file the same stem as a schema it creates. For example,
+> use `data/dataset.duckdb`, not `data/raw.duckdb`, when also creating a
+> `raw` schema.
 
-## 3. `ingest` & `presets.inatml`
+### Ingestion workflows
 
-`inat-tools ingest` provides first-class iNaturalist ingestion (`local`, `s3`, `s3_test`, `api`, `photos`) driven by generic defaults, a custom `--config ingest_config.yaml`, or `--preset inatml` (which supplies the original `inatML` config values and SQL bundle):
+The ingestion commands load iNaturalist data from local files or S3 and can
+enrich observations through the API.
 
 ```bash
-# Generic or config-driven ingestion
-inat-tools ingest --project-dir /path/to/project --config ingest_config.yaml photos -r 300 -n 50
-inat-tools ingest --project-dir /path/to/project --config ingest_config.yaml api -r 30 -i
-
-# Replicate the original inatML pipeline using --preset inatml
-inat-tools ingest --project-dir /path/to/project --preset inatml local
-inat-tools ingest --project-dir /path/to/project --preset inatml s3
-inat-tools ingest --project-dir /path/to/project --preset inatml api -r 30 -i
-inat-tools ingest --project-dir /path/to/project --preset inatml photos -r 300 -n 50
-inat-tools sql stage --preset inatml
-inat-tools sql features --preset inatml
+inat-tools ingest --project-dir . local
+inat-tools ingest --project-dir . s3
+inat-tools ingest --project-dir . s3_test
+inat-tools ingest --project-dir . api --rate 30 --ignore_not_found
+inat-tools ingest --project-dir . photos --rate 300 --concurrency 50
 ```
 
-See [docs/INAT_PRESET_SETUP.md](docs/INAT_PRESET_SETUP.md) for a step-by-step setup guide and full `ingest_config.yaml` template for new projects like `inat-phenology-cv`.
+Use `--force` on any ingestion module to bypass completed-task lineage checks.
+The default database is `data/dataset.duckdb`; override it with `--db`.
 
----
+An ingestion configuration can provide project-specific paths and table
+definitions:
 
-## Development
+```yaml
+paths:
+  db_path: data/pheno.duckdb
+  raw_data_dir: data/raw
+  photos_dir: data/photos
+  features_dir: data/features
+  extensions:
+    - httpfs
+
+api_observations:
+  source_table: raw.obs_sample
+  target_table: raw.inat_api
+  source_key: uuid
+  chunk_size: 200
+  per_page: 200
+
+photos:
+  source_table: staged.cv_photos
+  target_table: raw.ingested_photos
+  item_id: photo_id
+  label: controlled_value_id
+  extension: jpg
+  size: medium
+  rate: 300
+  concurrency: 50
+
+s3:
+  base_url: s3://inaturalist-open-data/
+  sources:
+    downloads: observations.csv.gz
+    taxa: taxa.csv.gz
+    observers: observers.csv.gz
+    photos: photos.csv.gz
+```
+
+Run it with:
+
+```bash
+inat-tools ingest --project-dir . --config configs/inat.yaml api
+inat-tools ingest --project-dir . --config configs/inat.yaml photos
+```
+
+YAML and JSON files are supported. See
+[`docs/INAT_PROJECT_SETUP.md`](docs/INAT_PROJECT_SETUP.md) for the full setup
+guide and additional examples.
+
+## Direct Python API
+
+Load a project-specific ingestion configuration:
+
+```python
+from inat_dataset_tools.ingest import load_inat_config
+
+config = load_inat_config("configs/inat.yaml")
+```
+
+Load or build a SQL pipeline in Python:
+
+```python
+from inat_dataset_tools.sql_pipeline import (
+    SQLPipelineRunner,
+    load_pipeline_config,
+)
+
+config = load_pipeline_config("pipeline.yaml")
+SQLPipelineRunner(config).run_all()
+```
+
+Run Python tests and linting from this package directory:
 
 ```bash
 pytest tests -v
 ruff check src tests
+ruff format --check src tests
 ```

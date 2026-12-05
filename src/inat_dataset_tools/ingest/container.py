@@ -13,12 +13,11 @@ def _resolve(base: Path, raw: str | Path) -> Path:
 @dataclass
 class Dependencies:
     """
-    Container for iNat preset dependencies, driven by PipelineConfig.
+    Runtime dependencies for ingestion, driven by PipelineConfig.
     """
 
     logger: logging.Logger
     project_root: Path
-    package_root: Path
     log_path: Path
     version: str
     git_branch: str
@@ -38,10 +37,9 @@ class Dependencies:
         self.S3_METADATA_URL = self.config.s3.base_url
         self.DUCKDB_EXTENSIONS = list(p.extensions)
 
-        self.QUERY_FOLDER = (
-            _resolve(self.project_root, p.query_dir)
-            if p.query_dir
-            else self.package_root / "queries"
+        self.QUERY_FOLDER = _resolve(
+            self.project_root,
+            p.query_dir if p.query_dir else "queries",
         )
         self.SQL_API_PATH = self.QUERY_FOLDER / "api"
         self.SQL_STAGE_PATH = self.QUERY_FOLDER / "stage"

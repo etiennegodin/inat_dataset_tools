@@ -1,12 +1,12 @@
 import logging
 
-from .container import Dependencies
 from . import (
     ingest_api_created_at_histogram,
     ingest_api_observations_workflow,
     ingest_api_observed_on_histogram,
     ingest_api_similar_species_workflow,
 )
+from .container import Dependencies
 
 logger = logging.getLogger(__name__)
 

@@ -1,14 +1,14 @@
 import asyncio
 import logging
 
-from .container import Dependencies
-from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
 from ..inat_client import (
     DuckDbWriter,
     EndpointConfig,
     RateLimiterFetcher,
     make_client,
 )
+from ..sql_pipeline.db import DuckDBAdapter, DuckDbSQL
+from .container import Dependencies
 
 logger = logging.getLogger(__name__)
 
