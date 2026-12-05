@@ -32,9 +32,9 @@ async def _download_photo(
     # Determine fallbacks
     fallbacks = []
     if extension == "jpg":
-        fallbacks = ["jpeg", "png"]
+        fallbacks = ["jpeg", "png", "JPG", "PNG"]
     elif extension == "jpeg":
-        fallbacks = ["jpg", "png"]
+        fallbacks = ["jpg", "png", "JPG", "PNG"]
 
     try:
         data = await fetcher.fetch(session, url, fallbacks=fallbacks)
