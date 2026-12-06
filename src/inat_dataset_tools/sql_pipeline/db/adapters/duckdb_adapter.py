@@ -139,7 +139,10 @@ class DuckDBAdapter:
                 self.raw_connection.execute(sql_file.read_text())
                 logger.debug(f"Ran {sql_file} schema")
             except duckdb.Error as e:
-                logger.error("Error initializing schema from %s: %s", sql_file, e)
+                raise DBError(
+                    f"Error initializing schema from {sql_file}: {e}",
+                    script=str(sql_file),
+                ) from e
 
     def load_macros(self, macro_path: Path):
         """Run all .sql files in the macros directory."""
@@ -147,7 +150,10 @@ class DuckDBAdapter:
             try:
                 self.raw_connection.execute(sql_file.read_text())
             except duckdb.Error as e:
-                logger.error("Error loading macro from %s: %s", sql_file, e)
+                raise DBError(
+                    f"Error loading macro from {sql_file}: {e}",
+                    script=str(sql_file),
+                ) from e
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()

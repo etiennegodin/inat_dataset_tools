@@ -73,6 +73,7 @@ class SQLPipelineConfig:
     params: dict[str, Any] = field(default_factory=dict)
     exports: list[ExportSpec] = field(default_factory=list)
     lineage: bool = True
+    schema: FolderStageConfig | None = None
 
 
 def infer_source_kind(
@@ -171,6 +172,7 @@ def load_pipeline_config(config_path: str | Path) -> SQLPipelineConfig:
 
     return SQLPipelineConfig(
         db_path=_resolve_path(base_dir, data.get("db_path", "data/dataset.duckdb")),
+        schema=_parse_folder_stage(data.get("schema"), base_dir),
         features_db_path=_resolve_path(base_dir, data.get("features_db_path")),
         extensions=data.get("extensions", []),
         s3_region=data.get("s3_region", "us-east-1"),

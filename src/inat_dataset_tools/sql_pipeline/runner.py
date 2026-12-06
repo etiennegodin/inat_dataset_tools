@@ -26,10 +26,7 @@ class SQLPipelineRunner:
             return stage_cfg.steps
         if not stage_cfg.dir.exists():
             raise FileNotFoundError(f"SQL folder not found: {stage_cfg.dir}")
-        return [
-            StepSpec(script=p.stem)
-            for p in sorted(stage_cfg.dir.glob("*.sql"))
-        ]
+        return [StepSpec(script=p.stem) for p in sorted(stage_cfg.dir.glob("*.sql"))]
 
     def _compute_inputs_hash(
         self, stage_name: str, stage_cfg: FolderStageConfig, steps: list[StepSpec]
@@ -38,9 +35,25 @@ class SQLPipelineRunner:
         hasher.update(stage_name.encode())
 
         for step in steps:
-            script_name = step.script[:-4] if step.script.endswith(".sql") else step.script
+            script_name = (
+                step.script[:-4] if step.script.endswith(".sql") else step.script
+            )
             sql_path = stage_cfg.dir / f"{script_name}.sql"
             if sql_path.exists():
+                hasher.update(sql_path.name.encode())
+                hasher.update(sql_path.read_bytes())
+
+        schema_steps = []
+        if self.config.schema is not None:
+            schema_steps = self._resolve_steps(self.config.schema)
+            for step in schema_steps:
+                script_name = (
+                    step.script[:-4] if step.script.endswith(".sql") else step.script
+                )
+                sql_path = self.config.schema.dir / f"{script_name}.sql"
+                if not sql_path.exists():
+                    raise FileNotFoundError(f"SQL script not found: {sql_path}")
+                hasher.update(b"schema:")
                 hasher.update(sql_path.name.encode())
                 hasher.update(sql_path.read_bytes())
 
@@ -48,6 +61,24 @@ class SQLPipelineRunner:
             "global_params": self.config.params,
             "stage_params": stage_cfg.params,
             "stage_identifiers": stage_cfg.identifiers,
+            "schema": (
+                {
+                    "params": self.config.schema.params,
+                    "identifiers": self.config.schema.identifiers,
+                    "ignore_params": self.config.schema.ignore_params,
+                    "steps": [
+                        {
+                            "script": step.script,
+                            "params": step.params,
+                            "identifiers": step.identifiers,
+                            "ignore_params": step.ignore_params,
+                        }
+                        for step in schema_steps
+                    ],
+                }
+                if self.config.schema is not None
+                else None
+            ),
             "steps": [
                 {
                     "script": s.script,
@@ -72,7 +103,9 @@ class SQLPipelineRunner:
         steps: list[StepSpec],
     ) -> None:
         for step in steps:
-            script_name = step.script[:-4] if step.script.endswith(".sql") else step.script
+            script_name = (
+                step.script[:-4] if step.script.endswith(".sql") else step.script
+            )
             ignore_params = stage_cfg.ignore_params or step.ignore_params
             sql_engine = DuckDbSQL(con, stage_cfg.dir, ignore_params=ignore_params)
             merged_params: dict[str, Any] = {
@@ -130,6 +163,13 @@ class SQLPipelineRunner:
                 lineage_id = tracker.start_task(stage_name, inputs_hash=inputs_hash)
 
             try:
+                if self.config.schema is not None:
+                    self._run_folder(
+                        con,
+                        self.config.schema,
+                        self._resolve_steps(self.config.schema),
+                    )
+
                 if self.config.sources:
                     register_sources(con, self.config.sources)
 
@@ -161,9 +201,7 @@ class SQLPipelineRunner:
             exp.path.parent.mkdir(parents=True, exist_ok=True)
             fmt = "PARQUET" if exp.format == "parquet" else "CSV, HEADER"
             source_expr = (
-                f"({exp.source})"
-                if "select " in exp.source.lower()
-                else exp.source
+                f"({exp.source})" if "select " in exp.source.lower() else exp.source
             )
             con.execute(f"COPY {source_expr} TO '{exp.path}' (FORMAT {fmt});")
             logger.info("Exported %s -> %s (%s)", exp.source, exp.path, exp.format)
@@ -172,7 +210,9 @@ class SQLPipelineRunner:
         self._execute_stage("raw", self.config.raw, self.config.db_path, force=force)
 
     def run_stage(self, force: bool = False) -> None:
-        self._execute_stage("stage", self.config.stage, self.config.db_path, force=force)
+        self._execute_stage(
+            "stage", self.config.stage, self.config.db_path, force=force
+        )
 
     def run_features(self, force: bool = False) -> None:
         target_db = self.config.features_db_path or self.config.db_path

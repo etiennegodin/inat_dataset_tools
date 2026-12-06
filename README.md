@@ -96,7 +96,11 @@ extensions:
   - httpfs
 
 macros_dir: sql/macros
-schema_dir: sql/schema
+
+schema:
+  dir: sql/schema
+  steps:
+    - 00_namespaces.sql
 
 params:
   min_id: 1
@@ -128,6 +132,11 @@ exports:
 ```
 
 Relative paths in the YAML file are resolved relative to the YAML file itself.
+The optional `schema` section uses the same ordered script format as the SQL
+stages. Its scripts run before sources and macros for each configured stage,
+making them the place to declare project-owned namespaces that macros or query
+scripts depend on. Schema scripts and their parameters participate in the
+stage input hash, so changing one invalidates cached stage results.
 
 Run it with:
 

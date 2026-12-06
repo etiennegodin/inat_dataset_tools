@@ -1,8 +1,26 @@
 from pathlib import Path
 
 import duckdb
+import pytest
 
-from inat_dataset_tools.sql_pipeline import SQLPipelineRunner, load_pipeline_config
+from inat_dataset_tools.exceptions import DBError
+from inat_dataset_tools.sql_pipeline import (
+    DuckDBAdapter,
+    SQLPipelineRunner,
+    load_pipeline_config,
+)
+
+
+def test_macro_loading_errors_are_reported(tmp_path: Path):
+    macro_dir = tmp_path / "macros"
+    macro_dir.mkdir()
+    (macro_dir / "missing_schema.sql").write_text(
+        "CREATE OR REPLACE MACRO missing_schema.twice(x) AS x * 2;"
+    )
+
+    with DuckDBAdapter(tmp_path / "dataset.duckdb") as con:
+        with pytest.raises(DBError, match="Error loading macro"):
+            con.load_macros(macro_dir)
 
 
 def test_sql_pipeline_yaml_sources_split_db_export_and_lineage(tmp_path: Path):
@@ -21,14 +39,16 @@ def test_sql_pipeline_yaml_sources_split_db_export_and_lineage(tmp_path: Path):
 
     # 2. Create raw, stage, features, and macros SQL folders
     macros_dir = tmp_path / "sql" / "macros"
+    schema_dir = tmp_path / "sql" / "schema"
     raw_dir = tmp_path / "sql" / "raw"
     stage_dir = tmp_path / "sql" / "stage"
     features_dir = tmp_path / "sql" / "features"
-    for d in (macros_dir, raw_dir, stage_dir, features_dir):
+    for d in (macros_dir, schema_dir, raw_dir, stage_dir, features_dir):
         d.mkdir(parents=True)
 
+    (schema_dir / "00_namespaces.sql").write_text("CREATE SCHEMA IF NOT EXISTS shared;")
     (macros_dir / "double_id.sql").write_text(
-        "CREATE OR REPLACE MACRO double_id(x) AS x * 2;"
+        "CREATE OR REPLACE MACRO shared.double_id(x) AS x * 2;"
     )
     (raw_dir / "01_load_obs.sql").write_text(
         "CREATE SCHEMA IF NOT EXISTS raw;\n"
@@ -44,7 +64,7 @@ def test_sql_pipeline_yaml_sources_split_db_export_and_lineage(tmp_path: Path):
     (features_dir / "01_build_features.sql").write_text(
         "CREATE SCHEMA IF NOT EXISTS features;\n"
         "CREATE OR REPLACE TABLE features.training AS\n"
-        "SELECT id, double_id(id) AS doubled_id, genus, label\n"
+        "SELECT id, shared.double_id(id) AS doubled_id, genus, label\n"
         "FROM staged.obs_enriched;"
     )
 
@@ -54,6 +74,10 @@ def test_sql_pipeline_yaml_sources_split_db_export_and_lineage(tmp_path: Path):
         f"""
 db_path: data/dataset.duckdb
 features_db_path: data/features_store.duckdb
+schema:
+  dir: sql/schema
+  steps:
+    - 00_namespaces
 macros_dir: sql/macros
 params:
   min_id: 1
@@ -89,10 +113,24 @@ exports:
     runner.run_all()
     con = duckdb.connect(str(tmp_path / "data" / "dataset.duckdb"), read_only=True)
     raw_runs = con.execute(
-        "SELECT COUNT(*) FROM meta.lineage WHERE task_name = 'raw' AND status = 'COMPLETED'"
+        "SELECT COUNT(*) FROM meta.lineage "
+        "WHERE task_name = 'raw' AND status = 'COMPLETED'"
     ).fetchone()[0]
     con.close()
     assert raw_runs == 1
+
+    (schema_dir / "00_namespaces.sql").write_text(
+        "CREATE SCHEMA IF NOT EXISTS shared;\n"
+        "CREATE SCHEMA IF NOT EXISTS another_namespace;"
+    )
+    runner.run_raw()
+    con = duckdb.connect(str(tmp_path / "data" / "dataset.duckdb"), read_only=True)
+    raw_runs_after_schema_change = con.execute(
+        "SELECT COUNT(*) FROM meta.lineage "
+        "WHERE task_name = 'raw' AND status = 'COMPLETED'"
+    ).fetchone()[0]
+    con.close()
+    assert raw_runs_after_schema_change == 2
 
     # 5. Changing params triggers automatic re-run without --force
     cfg.params["min_id"] = 2
