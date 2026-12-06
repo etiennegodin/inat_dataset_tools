@@ -48,7 +48,8 @@ def test_sql_pipeline_yaml_sources_split_db_export_and_lineage(tmp_path: Path):
 
     (schema_dir / "00_namespaces.sql").write_text("CREATE SCHEMA IF NOT EXISTS shared;")
     (macros_dir / "double_id.sql").write_text(
-        "CREATE OR REPLACE MACRO shared.double_id(x) AS x * 2;"
+        "CREATE OR REPLACE MACRO shared.double_id(x) AS "
+        "x * 2 + (SELECT count(*) FROM staged.obs_enriched);"
     )
     (raw_dir / "01_load_obs.sql").write_text(
         "CREATE SCHEMA IF NOT EXISTS raw;\n"
@@ -78,7 +79,6 @@ schema:
   dir: sql/schema
   steps:
     - 00_namespaces
-macros_dir: sql/macros
 params:
   min_id: 1
 sources:
@@ -88,8 +88,16 @@ sources:
     path: {ext_db.name}
     table: ref.taxa
 raw: sql/raw
-stage: sql/stage
-features: sql/features
+stage:
+  dir: sql
+  steps:
+    - stage/01_enrich
+    - macros/double_id
+features:
+  dir: sql
+  steps:
+    - macros/double_id
+    - features/01_build_features
 exports:
   - source: features.training
     path: data/out/training.parquet
@@ -106,7 +114,7 @@ exports:
 
     df = duckdb.sql(f"SELECT * FROM '{out_parquet}' ORDER BY id").df()
     assert df["id"].tolist() == [1, 2, 3]
-    assert df["doubled_id"].tolist() == [2, 4, 6]
+    assert df["doubled_id"].tolist() == [5, 7, 9]
     assert df["genus"].tolist() == ["Rosa", "Acer", "Rosa"]
 
     # 4. Second run with no changes should skip (even if we check lineage table)

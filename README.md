@@ -138,6 +138,11 @@ making them the place to declare project-owned namespaces that macros or query
 scripts depend on. Schema scripts and their parameters participate in the
 stage input hash, so changing one invalidates cached stage results.
 
+`macros_dir` loads all macros before a stage begins. If a macro body references
+a table created by the pipeline, list its SQL file as a step in the stage that
+creates that table, after the table-creation step. This loads the macro at the
+right point in the ordered SQL flow.
+
 Run it with:
 
 ```bash
