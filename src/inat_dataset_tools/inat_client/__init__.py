@@ -2,7 +2,12 @@ from . import registery
 from .clients import BatchEndpointClient, ParametrizedEndpointClient, PhotoClient
 from .config import EndpointConfig, PhotoConfig
 from .factory import make_client
-from .fetchers import BaseRateLimiterFetcher, BinaryFetcher, MockFetcher, RateLimiterFetcher
+from .fetchers import (
+    BaseRateLimiterFetcher,
+    BinaryFetcher,
+    MockFetcher,
+    RateLimiterFetcher,
+)
 from .protocols import (
     BinaryFetcherProtocol,
     BinaryWriterProtocol,
