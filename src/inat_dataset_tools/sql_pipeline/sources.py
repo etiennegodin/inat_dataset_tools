@@ -46,6 +46,8 @@ def register_sources(con: DuckDBAdapter, sources: list[SourceSpec]) -> None:
             src.kind == "s3" and ".parquet" in str(src.path).lower()
         ):
             fn = "read_parquet"
+        elif src.kind == 'shp':
+            fn= "ST_Read"
         else:
             fn = "read_csv_auto"
 
